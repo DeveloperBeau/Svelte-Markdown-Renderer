@@ -65,6 +65,14 @@ function checkData(value: unknown, file: string, ancestors: Set<object>, path: s
 /** Serialises `value` to JSON that is safe to embed in a script tag, or throws when it is not plain JSON data. */
 export function safeJson(value: unknown, file: string): string {
 	checkData(value, file, new Set(), '');
-	const json = JSON.stringify(value);
+	// One snapshot, and the original is never read again. A Proxy (which could answer differently on each read)
+	// cannot be cloned, so it is rejected here, wherever it sits in the data.
+	let snapshot: unknown;
+	try {
+		snapshot = structuredClone(value);
+	} catch (cause) {
+		fail(file, `Expected data that can be copied once, but copying it failed: ${(cause as Error).message}`);
+	}
+	const json = JSON.stringify(snapshot);
 	return json.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }

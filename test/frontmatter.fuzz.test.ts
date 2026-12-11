@@ -179,7 +179,7 @@ describe('safeJson fuzz: strings decode back to the original', () => {
 });
 
 describe('safeJson fuzz: an invalid value injected at a random depth is rejected, naming its path', () => {
-	type Bad = { leaf: unknown; extra?: string; message: RegExp };
+	type Bad = { leaf: unknown; extra?: string; message: RegExp; topLevel?: boolean }; // topLevel: the error names no path
 	const bads: ((next: Random) => Bad)[] = [
 		() => ({ leaf: new Date(0), message: /plain data/ }),
 		() => ({ leaf: undefined, message: /found undefined/ }),
@@ -194,6 +194,11 @@ describe('safeJson fuzz: an invalid value injected at a random depth is rejected
 			extra: 'g',
 			message: /getter or setter/
 		}),
+		() => {
+			let reads = 0;
+			const alternating = new Proxy({ v: 'safe' }, { get: (t, k, r) => (reads++ === 0 ? Reflect.get(t, k, r) : '</script>') });
+			return { leaf: alternating, message: /copying it failed/, topLevel: true };
+		},
 		() => {
 			const loop: Record<string, unknown> = {};
 			loop.self = loop;
@@ -224,6 +229,7 @@ describe('safeJson fuzz: an invalid value injected at a random depth is rejected
 				const error = caught as MarkdownError;
 				expect(error.file).toBe('f.md');
 				expect(error.message).toMatch(bad.message);
+				if (bad.topLevel === true) return;
 				if (bad.extra !== undefined || !/which is reserved|cycle/.test(bad.message.source)) {
 					expect(error.message).toContain(expectedPath === '' ? 'the top level' : `"${expectedPath}"`);
 				} else {

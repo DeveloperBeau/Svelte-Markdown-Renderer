@@ -124,6 +124,27 @@ describe('safeJson rejects', () => {
 	it('an accessor on an array element', () => {
 		throws(Object.defineProperty([0, 1], '1', { get: () => 1, enumerable: true }), /at "\[1\]".*getter or setter/);
 	});
+	it('a Proxy whose reads alternate, reading each property at most once', () => {
+		const reads: Record<string, number> = {};
+		const target = { a: 'safe', b: 'safe' };
+		const proxy = new Proxy(target, {
+			get(t, prop, receiver) {
+				const name = String(prop);
+				reads[name] = (reads[name] ?? 0) + 1;
+				return reads[name] === 1 ? Reflect.get(t, prop, receiver) : '</script>';
+			}
+		});
+		throws(proxy, /could not be cloned/);
+		expect(Object.values(reads).every((n) => n <= 1)).toBe(true);
+	});
+	it('a nested Proxy, in an object or an array', () => {
+		throws({ a: { b: new Proxy({ c: 1 }, {}) } }, /copying it failed/);
+		throws([1, new Proxy([2], {})], /copying it failed/);
+		throws(new Proxy({}, {}), /copied once/);
+	});
+	it('serialises the snapshot, not a second read of the original', () => {
+		expect(safeJson({ a: [1, { b: 'x' }] }, 'p.md')).toBe('{"a":[1,{"b":"x"}]}');
+	});
 	it('names the path of the offender', () => {
 		throws({ a: { b: [1, 2, { c: undefined }] } }, /found undefined/);
 		throws({ a: { b: [1, 2, { c: undefined }] } }, /at "a\.b\[2\]\.c"/);
