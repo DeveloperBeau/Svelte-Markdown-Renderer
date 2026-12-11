@@ -507,8 +507,8 @@ Two rules come with the package:
 - `leadParagraph()` turns the first top-level paragraph into a `lead`.
 - `wrapSections({ level, element?, breakOn? })` wraps each heading of `level`, and the nodes after it, in a
   `group` (`element`, by default `section`). A group ends at the next heading of the same level or a shallower
-  one (with `level: 3`, a `##` or `###` closes the section, and a `####` stays inside it), or at a top-level
-  component named in `breakOn`.
+  one, or at a top-level component named in `breakOn`. With `level: 3`, the next `###` or `##` closes the
+  section, and a deeper heading (when `headingLevels` allows one) stays inside it.
 
 Write your own with the `LayoutRule` and `LayoutNode` types. A group may use only the group elements listed in
 [Elements](#elements). Heading levels must stay inside `headingLevels`.
