@@ -203,6 +203,12 @@ describe('validateOptions: elements', () => {
 		);
 	});
 
+	it('rejects an export, a scheme or a URL prop given as a list holding a valid name', () => {
+		expect(message(base({ components: { Note: { from: './N.svelte', export: ['Named'] } } }))).toContain('found an array');
+		expect(message(base({ allowedSchemes: { link: [['https']] } }))).toContain('allowedSchemes.link');
+		expect(message(base({ urlProps: [['href']] }))).toContain('urlProps');
+	});
+
 	it('rejects an export that is not a string', () => {
 		expect(message(base({ elements: { lead: { component: 'Lead', from: './L.svelte', export: 3 } } }))).toBe(
 			`Expected elements.lead.export to be an identifier matching ${PROP} that is not a reserved word, but found 3.`

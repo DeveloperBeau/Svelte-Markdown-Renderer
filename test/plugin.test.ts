@@ -98,7 +98,7 @@ describe('svelteMarkdown: include', () => {
 
 	it('applies exclude, for patterns and for a predicate', () => {
 		for (const include of ['**/*.md', (id: string) => id.endsWith('.md')]) {
-			const made = plugin({ include, exclude: ['**/drafts/**'] });
+			const made = plugin({ include, exclude: ['src/drafts/**'] });
 			expect(() => transform(made, 'a', `${ROOT}/src/drafts/x.md`)).toThrow(/not in include/);
 			expect(compiled(transform(made, 'a', `${ROOT}/src/x.md`))).toContain('<p>{"a"}</p>');
 		}
@@ -211,7 +211,7 @@ describe('svelteMarkdown: the metadata module', () => {
 		});
 	});
 
-	it.each(['./a/post.md', './a/post.md?raw', './a/post.md?metadata&x', './a/post.md?metadata#h', './a/post.ts?metadata', './a?metadata'])(
+	it.each(['./a/post.md', './a/post.md?raw', './a/post.md?metadata&x', './a/post.md?metadata#h', './a/post.ts?metadata', './a?metadata', './a.md?raw/post.md?metadata'])(
 		'leaves %j to other resolvers',
 		async (source) => {
 			expect(await resolveId(plugin({ include: '**/*.md' }), source)).toBeNull();

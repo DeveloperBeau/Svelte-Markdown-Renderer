@@ -29,6 +29,7 @@ export function compileMarkdown<T>(source: string, file: string, options: Markdo
 	const metadata = frontmatterMetadata(fields, file, options.frontmatter);
 	const headingLevels = options.headingLevels ?? DEFAULT_HEADING_LEVELS;
 	const doc = parseMarkdown(body, file, bodyStartLine, { headingLevels });
+	// Stryker disable next-line ArrayDeclaration: imports are only searched for a binding's `local`, which a string entry never has, so no test can tell [] from ["x"].
 	const nodes = applyLayout(doc.blocks, options.layout ?? [], file, { headingLevels, imports: doc.script?.imports ?? [] });
 	const elements = { ...DEFAULT_ELEMENTS, ...options.elements };
 	const components = new Map(Object.entries(options.components ?? {}));

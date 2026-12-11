@@ -25,6 +25,10 @@ describe('codeFrame', () => {
 		expect(codeFrame('﻿a\r\n\tx = y', 2, 4)).toBe('1 | a\n2 | \tx = y\n  | \t  ^');
 	});
 
+	it('strips only a leading BOM', () => {
+		expect(codeFrame('a\uFEFFb', 1, 1)).toBe('1 | a\uFEFFb\n  | ^');
+	});
+
 	it('is empty for a line outside the source', () => {
 		expect(codeFrame('a', 0, 1)).toBe('');
 		expect(codeFrame('a', 2, 1)).toBe('');

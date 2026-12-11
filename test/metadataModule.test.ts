@@ -148,6 +148,8 @@ describe('isMarkdownError and shown', () => {
 	it('accepts the class and a look-alike with a numeric line and column', () => {
 		expect(isMarkdownError(new MarkdownError('a', 1, 1, 'm'))).toBe(true);
 		expect(isMarkdownError({ name: 'MarkdownError', line: 1, column: 2 })).toBe(true);
+		// An instance of the class counts even when a caller built it with a malformed position.
+		expect(isMarkdownError(new MarkdownError('a', '1' as unknown as number, 1, 'm'))).toBe(true);
 	});
 
 	it('rejects anything else', () => {
