@@ -290,12 +290,12 @@ describe('parseMarkdown: whitespace', () => {
 	});
 
 	it('drops a leading BOM', () => {
-		expect(blocks('﻿## a')).toEqual([{ kind: 'heading', level: 2, children: [t('a')], line: 1, column: 1 }]);
-		expect(at('﻿# a')).toEqual([1, 1]);
+		expect(blocks('\uFEFF## a')).toEqual([{ kind: 'heading', level: 2, children: [t('a')], line: 1, column: 1 }]);
+		expect(at('\uFEFF# a')).toEqual([1, 1]);
 	});
 
 	it('keeps a BOM that is not leading', () => {
-		expect(blocks('a﻿')).toEqual([p(1, 1, t('a﻿'))]);
+		expect(blocks('a\uFEFF')).toEqual([p(1, 1, t('a\uFEFF'))]);
 	});
 
 	it('ignores one trailing space', () => {

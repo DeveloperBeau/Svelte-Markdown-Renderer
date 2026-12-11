@@ -578,7 +578,7 @@ export function scanMarkdown(
 	options: ParseOptions,
 	onStep: () => void
 ): MarkdownDocument {
-	const text = body.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+	const text = body.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 	const rows = text.split('\n');
 	const starts: number[] = [];
 	let offset = 0;
