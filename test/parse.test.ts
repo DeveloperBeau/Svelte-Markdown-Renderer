@@ -1023,12 +1023,28 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 
 	it('rejects a parenthesis ordered marker', () => {
 		expect(fails('1) a')).toEqual([1, 1, 'Expected "- " or "1. " to start a list item.']);
+		expect(at('10) a')).toEqual([1, 1]);
 		expect(blocks('1)a')).toEqual([p(1, 1, t('1)a'))]);
 	});
 
 	it('escapes a hash', () => {
 		expect(blocks('## a \\#')).toEqual([{ kind: 'heading', level: 2, children: [t('a #')], line: 1, column: 1 }]);
 		expect(blocks('\\## not a heading')).toEqual([p(1, 1, t('## not a heading'))]);
+	});
+
+	it('names the problem with an indented line inside a list', () => {
+		expect(fails('- a\n  - b\tc')).toEqual([2, 3, 'Expected a flat list: nested lists are not supported.']);
+		expect(fails('- a\n  ## h')).toEqual([2, 3, 'Expected no indentation before a block marker.']);
+		expect(fails('a\n\t- b')).toEqual([2, 2, 'Expected no indentation before a block marker.']);
+	});
+
+	it('only reads a whole line of dashes, colons and pipes as a delimiter row', () => {
+		expect(blocks('x\na|-\n-|a')).toEqual([p(1, 1, t('x\na|-\n-|a'))]);
+	});
+
+	it('only starts a script or style at the start of a line', () => {
+		expect(at('x <script>')).toEqual([1, 3]);
+		expect(at('x <style>')).toEqual([1, 3]);
 	});
 
 	it('reads "- |" as a list item', () => {

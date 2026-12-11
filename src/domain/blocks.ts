@@ -141,10 +141,12 @@ function list(ctx: Context, lines: Line[], index: number): [Block, number] {
 	}
 	let after = i;
 	while (after < lines.length && BLANK.test((lines[after] as Line).text)) after++;
-	const resumed = lines[after]?.text ?? '';
-	const marker = LIST.exec(resumed);
-	if (/^[ \t]/.test(resumed) || (marker !== null && marker[0].startsWith('-') !== ordered)) {
-		fail(ctx, lines[i] as Line, 'Expected no blank line inside a list: it would split the list in two.');
+	if (after < lines.length) {
+		const resumed = (lines[after] as Line).text;
+		const marker = LIST.exec(resumed);
+		if (/^[ \t]/.test(resumed) || (marker !== null && marker[0].startsWith('-') !== ordered)) {
+			fail(ctx, lines[i] as Line, 'Expected no blank line inside a list: it would split the list in two.');
+		}
 	}
 	return [{ kind: 'list', ordered, items, line: first.line, column: first.column }, i];
 }
