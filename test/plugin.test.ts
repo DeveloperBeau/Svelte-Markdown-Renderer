@@ -1,0 +1,324 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { Plugin, ResolvedConfig, Rollup } from 'vite';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MarkdownError } from '../src/entities/MarkdownError.js';
+import type { MarkdownOptions } from '../src/entities/options.js';
+import { metadataId, rethrow, svelteMarkdown, toRollupError } from '../src/infrastructure/vitePlugin.js';
+
+const ROOT = '/proj';
+const PREFIX = '\0svelte-markdown-renderer:metadata:';
+
+type Handler = (this: unknown, ...args: unknown[]) => unknown;
+type Hook = { filter?: unknown; handler: Handler };
+
+/** A minimal plugin context: `error` throws what it is given, `resolve` resolves against the importer's folder. */
+function context(over: Record<string, unknown> = {}) {
+	return {
+		error(error: unknown): never {
+			throw error;
+		},
+		async resolve(source: string, importer: string | undefined) {
+			return { id: resolve(dirname(importer ?? `${ROOT}/x`), source) };
+		},
+		addWatchFile: vi.fn(),
+		...over
+	};
+}
+
+/** The plugin, configured with `root` unless `root` is null. */
+function plugin(options: MarkdownOptions, root: string | null = ROOT): Plugin {
+	const made = svelteMarkdown(options);
+	if (root !== null) (made.configResolved as (config: ResolvedConfig) => void)({ root } as ResolvedConfig);
+	return made;
+}
+
+function hook(made: Plugin, name: 'resolveId' | 'load' | 'transform'): Hook {
+	return made[name] as unknown as Hook;
+}
+
+function transform(made: Plugin, code: string, id: string, ctx = context()): unknown {
+	return hook(made, 'transform').handler.call(ctx, code, id);
+}
+
+async function resolveId(made: Plugin, source: string, importer = `${ROOT}/src/index.ts`, ctx = context()): Promise<unknown> {
+	return hook(made, 'resolveId').handler.call(ctx, source, importer, {});
+}
+
+async function rejection(run: () => unknown): Promise<unknown> {
+	try {
+		await run();
+	} catch (error) {
+		return error;
+	}
+	throw new Error('Expected a throw, but nothing was thrown.');
+}
+
+const compiled = (result: unknown) => (result as { code: string }).code;
+
+describe('svelteMarkdown: the plugin object', () => {
+	it('is named, runs before other plugins and declares its hook filters', () => {
+		const made = svelteMarkdown({ include: '**/*.md' });
+		expect(made.name).toBe('svelte-markdown-renderer');
+		expect(made.enforce).toBe('pre');
+		expect(hook(made, 'transform').filter).toEqual({ id: { include: /\.md$/, exclude: [/\?/, /^\0/] } });
+		expect(hook(made, 'resolveId').filter).toEqual({ id: /\.md\?metadata$/ });
+		expect(hook(made, 'load').filter).toEqual({ id: /^\0svelte-markdown-renderer:metadata:/ });
+	});
+
+	it('validates the options when it is made', () => {
+		expect(() => svelteMarkdown({ include: 'a', headingLevels: { min: 4, max: 2 } })).toThrow(MarkdownError);
+		expect(() => svelteMarkdown({ include: 'a', components: { note: { from: './n.js' } } })).toThrow(
+			expect.objectContaining({ file: '<options>', line: 1, column: 1 })
+		);
+	});
+
+	it('names the metadata module after the file', () => {
+		expect(metadataId('/a/post.md')).toBe(`${PREFIX}/a/post.md.smr-metadata.js`);
+	});
+});
+
+describe('svelteMarkdown: include', () => {
+	it('matches an absolute id with "**/*.md" and with "src/**/*.md" resolved against the root', () => {
+		for (const include of ['**/*.md', 'src/**/*.md']) {
+			expect(compiled(transform(plugin({ include }), '## Hi', `${ROOT}/src/a/b.md`))).toContain('<h2>{"Hi"}</h2>');
+		}
+	});
+
+	it('resolves globs against the working folder before Vite resolves the config', () => {
+		const made = plugin({ include: 'src/**/*.md' }, null);
+		expect(compiled(transform(made, 'a', join(process.cwd(), 'src', 'x.md')))).toContain('<p>{"a"}</p>');
+		expect(() => transform(made, 'a', `${ROOT}/src/x.md`)).toThrow(/not in include/);
+	});
+
+	it('applies exclude, for patterns and for a predicate', () => {
+		for (const include of ['**/*.md', (id: string) => id.endsWith('.md')]) {
+			const made = plugin({ include, exclude: ['**/drafts/**'] });
+			expect(() => transform(made, 'a', `${ROOT}/src/drafts/x.md`)).toThrow(/not in include/);
+			expect(compiled(transform(made, 'a', `${ROOT}/src/x.md`))).toContain('<p>{"a"}</p>');
+		}
+	});
+
+	it('gives a predicate the absolute id and treats only true as a match', () => {
+		const seen: string[] = [];
+		const include = (id: string) => {
+			seen.push(id);
+			return id.includes('/posts/') ? true : (1 as unknown as boolean);
+		};
+		const made = plugin({ include });
+		expect(compiled(transform(made, 'a', `${ROOT}/posts/a.md`))).toContain('<p>{"a"}</p>');
+		expect(() => transform(made, 'a', `${ROOT}/other/a.md`)).toThrow(/not in include/);
+		expect(seen).toEqual([`${ROOT}/posts/a.md`, `${ROOT}/other/a.md`]);
+	});
+
+	it('turns a throwing predicate into a MarkdownError naming the id', () => {
+		const made = plugin({
+			include: () => {
+				throw new TypeError('bad predicate');
+			}
+		});
+		expect(() => transform(made, 'a', `${ROOT}/a.md`)).toThrow(
+			expect.objectContaining({
+				id: `${ROOT}/a.md`,
+				loc: { file: `${ROOT}/a.md`, line: 1, column: 0 },
+				message: `${ROOT}/a.md:1:1: Expected the include predicate to decide on this file, but it threw: bad predicate`
+			})
+		);
+	});
+});
+
+describe('svelteMarkdown: transform', () => {
+	const made = plugin({ include: '**/*.md' });
+
+	it.each([
+		`${ROOT}/x.md?svelte&type=style&lang.css`,
+		`${ROOT}/x.md?raw`,
+		`${ROOT}/x.svelte`,
+		`${ROOT}/x.svelte?x.md`,
+		`${ROOT}/x.md.js`,
+		`\0${ROOT}/x.md`,
+		`${PREFIX}${ROOT}/x.md.smr-metadata.js`
+	])('returns null for %j', (id) => {
+		expect(transform(made, '<div>', id)).toBeNull();
+	});
+
+	it('returns the compiled code with an empty source map', () => {
+		const result = transform(made, 'a', `${ROOT}/x.md`) as { code: string; map: unknown };
+		expect(result.map).toEqual({ mappings: '' });
+		expect(result.code.startsWith('<svelte:options runes={true} />\n')).toBe(true);
+	});
+
+	it('throws "not in include" for a query-less .md outside include', () => {
+		const error = rejection(() => transform(plugin({ include: 'src/**/*.md' }), '# raw', `${ROOT}/README.md`));
+		return expect(error).resolves.toEqual({
+			message: `${ROOT}/README.md:1:1: Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.`,
+			id: `${ROOT}/README.md`,
+			loc: { file: `${ROOT}/README.md`, line: 1, column: 0 },
+			frame: '1 | # raw\n  | ^'
+		});
+	});
+
+	it('maps a compile error to a 0-based column, a frame and a message starting with file:line:column', async () => {
+		const id = `${ROOT}/src/post.md`;
+		const error = await rejection(() => transform(made, '---\ntitle: x\n---\nText [a](javascript:x)', id));
+		expect(error).toEqual({
+			message: `${id}:4:6: Expected a relative URL or one with the scheme http, https or mailto, with no "\\" and not starting with "//", but found "javascript:x".`,
+			id,
+			loc: { file: id, line: 4, column: 5 },
+			frame: '2 | title: x\n3 | ---\n4 | Text [a](javascript:x)\n  |      ^'
+		});
+	});
+});
+
+describe('svelteMarkdown: the metadata module', () => {
+	let dir = '';
+
+	beforeAll(async () => {
+		dir = await realpath(await mkdtemp(join(tmpdir(), 'smr-plugin-')));
+		await mkdir(join(dir, 'src', 'a'), { recursive: true });
+		await writeFile(join(dir, 'src', 'a', 'post.md'), '---\ntitle: "Post"\n---\n## Body <not parsed\n');
+		await writeFile(join(dir, 'src', 'a', 'bad.md'), '---\ntitle "x"\n---\n');
+	});
+
+	afterAll(async () => {
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	it('resolves an exact ?metadata on an included file to the virtual id', async () => {
+		const made = plugin({ include: 'src/**/*.md' }, dir);
+		const importer = join(dir, 'src', 'index.ts');
+		expect(await resolveId(made, './a/post.md?metadata', importer)).toBe(`${PREFIX}${dir}/src/a/post.md.smr-metadata.js`);
+	});
+
+	it('passes the importer to Vite with skipSelf', async () => {
+		const made = plugin({ include: '**/*.md' });
+		const resolve_ = vi.fn(async () => ({ id: `${ROOT}/p.md` }));
+		await resolveId(made, '$lib/p.md?metadata', `${ROOT}/i.ts`, context({ resolve: resolve_ }));
+		expect(resolve_).toHaveBeenCalledWith('$lib/p.md', `${ROOT}/i.ts`, { skipSelf: true });
+	});
+
+	it('throws for a ?metadata request outside include', async () => {
+		const made = plugin({ include: 'src/posts/**/*.md' });
+		expect(await rejection(() => resolveId(made, './a/post.md?metadata'))).toEqual({
+			message: `${ROOT}/src/a/post.md:1:1: Expected a file matched by include: ?metadata is only for included files.`,
+			id: `${ROOT}/src/a/post.md`,
+			loc: { file: `${ROOT}/src/a/post.md`, line: 1, column: 0 }
+		});
+	});
+
+	it.each(['./a/post.md', './a/post.md?raw', './a/post.md?metadata&x', './a/post.md?metadata#h', './a/post.ts?metadata', './a?metadata'])(
+		'leaves %j to other resolvers',
+		async (source) => {
+			expect(await resolveId(plugin({ include: '**/*.md' }), source)).toBeNull();
+		}
+	);
+
+	it('returns null when Vite can not resolve the file', async () => {
+		const made = plugin({ include: '**/*.md' });
+		expect(await resolveId(made, './gone.md?metadata', `${ROOT}/i.ts`, context({ resolve: async () => null }))).toBeNull();
+	});
+
+	it('loads only the metadata export and watches the file', async () => {
+		const made = plugin({ include: 'src/**/*.md' }, dir);
+		const file = join(dir, 'src', 'a', 'post.md');
+		const ctx = context();
+		expect(await hook(made, 'load').handler.call(ctx, metadataId(file))).toBe('export const metadata = {"title":"Post"};');
+		expect(ctx.addWatchFile).toHaveBeenCalledWith(file);
+		expect(transform(made, 'x', metadataId(file))).toBeNull();
+	});
+
+	it('maps a frontmatter error in the metadata module', async () => {
+		const made = plugin({ include: 'src/**/*.md' }, dir);
+		const file = join(dir, 'src', 'a', 'bad.md');
+		const error = await rejection(() => hook(made, 'load').handler.call(context(), metadataId(file)));
+		expect(error).toEqual({
+			message: `${file}:2:1: Expected "key: value" in the frontmatter.`,
+			id: file,
+			loc: { file, line: 2, column: 0 },
+			frame: '1 | ---\n2 | title "x"\n  | ^'
+		});
+	});
+
+	it('loads nothing for other ids', async () => {
+		const made = plugin({ include: '**/*.md' });
+		for (const id of [`${ROOT}/a.md`, `${PREFIX}${ROOT}/a.md`, `\0other:${ROOT}/a.md.smr-metadata.js`]) {
+			expect(await hook(made, 'load').handler.call(context(), id)).toBeNull();
+		}
+	});
+});
+
+describe('svelteMarkdown: hotUpdate', () => {
+	const file = `${ROOT}/src/post.md`;
+	const own = { id: file };
+	const metadata = { id: metadataId(file) };
+
+	function graph(found: unknown) {
+		return { getModuleById: vi.fn(() => found), invalidateModule: vi.fn() };
+	}
+
+	function hot(made: Plugin, ctx: { file: string; timestamp?: number; modules?: unknown[] }, moduleGraph: ReturnType<typeof graph>) {
+		const run = made.hotUpdate as (this: unknown, options: unknown) => unknown;
+		return run.call({ environment: { moduleGraph } }, { timestamp: 7, modules: [own], ...ctx });
+	}
+
+	it('invalidates the metadata module of an included file and adds it to the update', () => {
+		const moduleGraph = graph(metadata);
+		expect(hot(plugin({ include: 'src/**/*.md' }), { file }, moduleGraph)).toEqual([own, metadata]);
+		expect(moduleGraph.getModuleById).toHaveBeenCalledWith(metadataId(file));
+		expect(moduleGraph.invalidateModule).toHaveBeenCalledWith(metadata, new Set(), 7, true);
+	});
+
+	it('leaves the update alone when no metadata module is loaded', () => {
+		const moduleGraph = graph(undefined);
+		expect(hot(plugin({ include: 'src/**/*.md' }), { file }, moduleGraph)).toBeUndefined();
+		expect(moduleGraph.invalidateModule).not.toHaveBeenCalled();
+	});
+
+	it('ignores files that are not included .md files, without calling a predicate for them', () => {
+		const include = vi.fn((id: string) => id.includes('/src/'));
+		const made = plugin({ include });
+		for (const other of [`${ROOT}/src/a.ts`, `${ROOT}/other/post.md`]) {
+			const moduleGraph = graph(metadata);
+			expect(hot(made, { file: other }, moduleGraph)).toBeUndefined();
+			expect(moduleGraph.getModuleById).not.toHaveBeenCalled();
+		}
+		expect(include.mock.calls).toEqual([[`${ROOT}/other/post.md`]]);
+	});
+});
+
+describe('toRollupError and rethrow', () => {
+	it('gives a 0-based column, the message with the 1-based position first, and a frame for the same file', () => {
+		const error = new MarkdownError('/a.md', 2, 3, 'Expected x.');
+		expect(toRollupError(error, '/a.md', 'one\ntwo')).toEqual({
+			message: '/a.md:2:3: Expected x.',
+			id: '/a.md',
+			loc: { file: '/a.md', line: 2, column: 2 },
+			frame: '1 | one\n2 | two\n  |   ^'
+		});
+	});
+
+	it('leaves out the frame without a source, or when the error names another file', () => {
+		const error = new MarkdownError('<options>', 1, 1, 'Expected y.');
+		expect(toRollupError(error, '/a.md', 'one')).toEqual({
+			message: '<options>:1:1: Expected y.',
+			id: '/a.md',
+			loc: { file: '<options>', line: 1, column: 0 }
+		});
+		expect(toRollupError(new MarkdownError('/a.md', 1, 1, 'z'), '/a.md', null)).not.toHaveProperty('frame');
+	});
+
+	it('reports a MarkdownError through the context and rethrows anything else unchanged', () => {
+		const ctx = { error: vi.fn((value: Rollup.RollupError): never => { throw value; }) };
+		const other = new RangeError('r');
+		expect(() => rethrow(ctx, other, '/a.md', 'x')).toThrow(other);
+		expect(ctx.error).not.toHaveBeenCalled();
+		const foreign = Object.assign(new Error('m'), { name: 'MarkdownError', file: '/a.md', line: 1, column: 1 });
+		expect(() => rethrow(ctx, foreign, '/a.md', 'x')).toThrow(expect.objectContaining({ message: '/a.md:1:1: m' }));
+		expect(ctx.error).toHaveBeenCalledTimes(1);
+	});
+});

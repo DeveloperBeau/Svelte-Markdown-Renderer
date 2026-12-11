@@ -25,7 +25,7 @@ const STRIPPED = ['\t', '\n', '\r'];
 const SEGMENT = 'abcXYZ019._~-%';
 const AT = { line: 4, column: 7 };
 const COMPONENTS = new Map(['Note', 'Callout2', 'A_b'].map((name) => [name, { from: `./${name}.svelte` }]));
-const OPTIONS: RenderOptions = { elements: DEFAULT_ELEMENTS, components: COMPONENTS, allowedSchemes: DEFAULT_SCHEMES, metadata: {} };
+const OPTIONS: RenderOptions = { elements: DEFAULT_ELEMENTS, components: COMPONENTS, allowedSchemes: DEFAULT_SCHEMES, urlProps: ['href', 'src'], metadata: {} };
 
 function randomCase(next: Random, value: string): string {
 	return [...value].map((ch) => (oneIn(next, 2) ? ch.toUpperCase() : ch)).join('');

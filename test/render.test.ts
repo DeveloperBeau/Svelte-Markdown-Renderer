@@ -32,7 +32,7 @@ const ECHO =
 	'<script>\n\tlet { children, ...rest } = $props();\n</script>\n\n<div data-block>{JSON.stringify(rest)}{@render children?.()}</div>\n';
 
 function options(over: Partial<RenderOptions> = {}): RenderOptions {
-	return { elements: DEFAULT_ELEMENTS, components: new Map(), allowedSchemes: DEFAULT_SCHEMES, metadata: {}, ...over };
+	return { elements: DEFAULT_ELEMENTS, components: new Map(), allowedSchemes: DEFAULT_SCHEMES, urlProps: ['href', 'src'], metadata: {}, ...over };
 }
 
 function elements(map: Partial<Record<ElementKind, ElementTarget>>): Record<ElementKind, ElementTarget> {
@@ -628,6 +628,25 @@ describe('renderSvelte: URLs (Review Focus 3)', () => {
 				expect(thrown(() => nodes([component('Note', [[name, prop]])], { components: NOTE }))).toMatchObject({ ...AT, message });
 			}
 		}
+	});
+
+	it('checks only the props named in urlProps: src against image schemes, any other name against link schemes', () => {
+		const urlProps = ['poster', 'src'];
+		const at = (name: string, url: string) => thrown(() => nodes([component('Note', [[name, str(url)]])], { components: NOTE, urlProps }));
+		expect(at('poster', 'javascript:x')).toMatchObject({ file: FILE, ...AT });
+		expect(() => nodes([component('Note', [['poster', str('mailto:a@b.c')]])], { components: NOTE, urlProps })).not.toThrow();
+		expect(at('src', 'mailto:a@b.c')).toMatchObject({ file: FILE, ...AT });
+		expect(() => nodes([component('Note', [['href', str('javascript:x')]])], { components: NOTE, urlProps })).not.toThrow();
+		expect(() => nodes([component('Note', [['src', str('javascript:x')]])], { components: NOTE, urlProps: [] })).not.toThrow();
+		const local: ScriptImport = { local: 'x', imported: 'default', from: './x.js' };
+		const identifier: PropValue = { kind: 'identifier', name: 'x', ...AT };
+		expect(thrown(() => nodes([component('Note', [['poster', identifier]])], { components: NOTE, urlProps }, [local]))).toMatchObject({
+			...AT,
+			message: 'Expected a string for "poster": a URL prop can not be checked when it is an identifier.'
+		});
+		expect(markup(nodes([component('Note', [['href', identifier]])], { components: NOTE, urlProps }, [local]))).toBe(
+			'<div><Smr__c_Note href={x} /></div>\n'
+		);
 	});
 
 	it('round-trips a URL holding ", { and }', async () => {

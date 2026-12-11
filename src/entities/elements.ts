@@ -30,10 +30,14 @@ export type ElementTarget = { tag: string } | { component: string; from: string;
 /** Tag names usable in a post without an import, each mapped to the module (and export) that provides it. */
 export type ComponentMap = ReadonlyMap<string, { from: string; export?: string }>;
 
-/** What `renderSvelte` needs besides the document: element targets, mapped components, URL schemes and metadata. */
+/**
+ * What `renderSvelte` needs besides the document: element targets, mapped components, URL schemes, the component
+ * props checked as URLs (`src` against the image schemes, any other against the link schemes) and metadata.
+ */
 export type RenderOptions = {
 	elements: Readonly<Record<ElementKind, ElementTarget>>;
 	components: ComponentMap;
 	allowedSchemes: { link: readonly string[]; image: readonly string[] };
+	urlProps: readonly string[];
 	metadata: unknown;
 };
