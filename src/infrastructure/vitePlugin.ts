@@ -115,8 +115,9 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 		try {
 			return realpathSync.native(file).split(sep).join('/') === file;
 		} catch {
-			return false;
+			// A file that does not exist has no real path.
 		}
+		return false;
 	};
 	/** Reports the one fixed error for a refused metadata request or id, naming no path and showing no frame. */
 	const refuse = (ctx: ErrorContext): never => rethrow(ctx, new MarkdownError(METADATA_FILE, 1, 1, FORGED), METADATA_FILE, null);
