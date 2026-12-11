@@ -404,11 +404,39 @@ describe('ring check: strings and comments', () => {
 			"const k = typeof /'/;",
 			"/'/.test(x);",
 			"return /'/;",
+			"if (x) /a'/.test(y);",
+			"while (x) /'/.test(y);",
 			"const r =  \t/'/;",
 			"const returned = 1;\nconst r = /'/;"
 		]) {
 			expect(rules({ 'src/domain/a.ts': lead + imp }), lead).toEqual(['runtime-import']);
 		}
+	});
+
+	it('reads a regex literal after a closing parenthesis as a regex', () => {
+		const source = "if (x) /a'/.test(y); import { a } from 'vite';";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('reads import-equals require declarations', () => {
+		expect(rules({ 'src/domain/a.ts': "import v = require('vite');" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import type V = require('vite');" })).toEqual([]);
+		expect(rules({ 'src/domain/a.ts': 'import v = ns.v;' })).toEqual([]);
+		const outward = checkRings({ 'src/entities/a.ts': "import d = require('../domain/d.js');" });
+		expect(outward.map((v) => v.rule)).toEqual(['outward-import']);
+	});
+
+	it('counts a dynamic import with a non-literal argument, and not import.meta', () => {
+		expect(rules({ 'src/domain/a.ts': 'const m = await import(name);' })).toEqual(['dynamic-import']);
+		expect(rules({ 'src/domain/a.ts': 'const u = import.meta.url; const r = require(x);' })).toEqual([]);
+	});
+
+	it('ignores exports that have no module specifier', () => {
+		expect(rules({ 'src/domain/a.ts': 'const a = 1; export { a }; export type { T }; export default a;' })).toEqual([]);
+	});
+
+	it('treats an import with only inline type specifiers as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "import { type A, type B } from 'vite';" })).toEqual(['runtime-import']);
 	});
 
 	it('does not read a division as a regex literal', () => {
