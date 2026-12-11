@@ -60,3 +60,5 @@ jobs:
           name: mutation-report
           path: reports/mutation/
           if-no-files-found: ignore
+          # Backstop: remove-mutation-reports.yml deletes it when the PR closes.
+          retention-days: 1
