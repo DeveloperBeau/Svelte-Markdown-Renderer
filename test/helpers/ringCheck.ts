@@ -21,9 +21,11 @@ export type Files = Record<string, string>;
 const COMPOSITION = ['src/index.ts', 'src/compiler.ts', 'src/frontmatter.ts'];
 const VITE_FILE = 'src/infrastructure/vitePlugin.ts';
 const SCRIPT_FILE = 'src/domain/script.ts';
-const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
-// A statement is a keyword, a head up to the first quoted specifier, and the specifier.
-const STATEMENT = /\b(?:import|export)\b([^'";]*?)['"]([^'"]+)['"]/g;
+// One pass over the source: a comment, or a quoted string or template literal (with escapes).
+// Strings are matched in the same pass so a comment marker inside a string is not a comment.
+const TOKEN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1/g;
+// A statement is a keyword, a head up to the first masked specifier, and the specifier's index.
+const STATEMENT = /\b(?:import|export)\b([^'";]*?)'(\d+)'/g;
 // The head of a side-effect import is blank.
 const BARE_HEAD = /^\s*$/;
 // Stryker disable next-line Regex: the \b only guards an identifier ending in "from" right before the quote, which is not valid syntax.
@@ -43,16 +45,28 @@ interface Import {
 	typeOnly: boolean;
 }
 
-function stripComments(source: string): string {
-	return source.replace(COMMENTS, '');
+interface Masked {
+	/** Source with comments removed and every string replaced by `'<index>'`. */
+	code: string;
+	strings: string[];
+}
+
+function mask(source: string): Masked {
+	// Stryker disable next-line ArrayDeclaration: indices are relative to this array, so a seeded entry only shifts them.
+	const strings: string[] = [];
+	const code = source.replace(TOKEN, (token) =>
+		token.startsWith('/') ? '' : `'${strings.push(token.slice(1, -1)) - 1}'`
+	);
+	return { code, strings };
 }
 
 function importsOf(source: string): Import[] {
 	const found: Import[] = [];
-	for (const match of stripComments(source).matchAll(STATEMENT)) {
+	const { code, strings } = mask(source);
+	for (const match of code.matchAll(STATEMENT)) {
 		const head = match[1] as string;
 		if (!BARE_HEAD.test(head) && !FROM_HEAD.test(head)) continue;
-		found.push({ spec: match[2] as string, typeOnly: TYPE_HEAD.test(head) });
+		found.push({ spec: strings[Number(match[2])] as string, typeOnly: TYPE_HEAD.test(head) });
 	}
 	return found;
 }
@@ -74,6 +88,8 @@ function runtimeAllowed(file: string, spec: string): boolean {
 	return (file === VITE_FILE && spec === 'vite') || (file === SCRIPT_FILE && spec === 'svelte/compiler');
 }
 
+// Reach rules follow runtime imports only. A type-only import is erased at build time, so
+// `import type { Plugin } from 'vite'` in a chain from compiler or frontmatter is allowed.
 function reachRule(root: string, files: Files, forbidden: (spec: string, target: string) => boolean): Violation[] {
 	const found: Violation[] = [];
 	const seen = new Set<string>();
@@ -99,7 +115,7 @@ export function checkRings(files: Files): Violation[] {
 			violations.push({ file, rule: 'no-ring', detail: 'file belongs to no ring' });
 			continue;
 		}
-		for (const _dynamic of stripComments(source).matchAll(DYNAMIC)) {
+		for (const _dynamic of mask(source).code.matchAll(DYNAMIC)) {
 			violations.push({ file, rule: 'dynamic-import', detail: 'dynamic import()' });
 		}
 		for (const { spec, typeOnly } of importsOf(source)) {

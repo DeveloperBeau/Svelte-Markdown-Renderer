@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkRings, RANKS, ringOf, type Files, type Ring } from './helpers/ringCheck.js';
+import { fuzzIterations, fuzzSeeds, pick, runSeeded, type Random } from './fuzz/prng.js';
 
 const root = join(import.meta.dirname, '..');
 
@@ -288,23 +289,88 @@ describe('ring check: successes', () => {
 	});
 });
 
+describe('ring check: strings and comments', () => {
+	it('sees a runtime import after a glob string whose /* is closed by a later doc comment', () => {
+		const source = "const inc = '**/*.md';\nimport { createFilter } from 'vite';\n/** doc */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('sees a dynamic import after a glob array and before a doc comment', () => {
+		const source = "export const inc = ['**/*.md'];\nexport const f = () => import('vite');\n/** doc */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['dynamic-import']);
+	});
+
+	it('sees an import after a URL string on the same line', () => {
+		const source = "const u = 'https://x.dev'; import { a } from 'vite';";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('reads specifiers from double-quoted strings and template-free code', () => {
+		expect(rules({ 'src/domain/a.ts': 'const u = "http://x"; import { a } from "vite";' })).toEqual(['runtime-import']);
+	});
+
+	it('handles escaped quotes inside strings', () => {
+		const source = "const a = 'it\\'s // not a comment'; const b = \"say \\\"hi\\\" /*\"; import { c } from 'vite'; /* end */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('keeps an escape sequence inside the string, so a comment marker before it stays in the string', () => {
+		const source = "const a = '/* a\\nb'; import { c } from 'vite'; /* end */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('keeps a line continuation inside the string', () => {
+		const source = "const a = '/* a\\\nb'; import { c } from 'vite'; /* end */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('removes a line comment between from and the specifier', () => {
+		expect(rules({ 'src/domain/a.ts': "import { a } from // why\n 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('handles template literals, including quotes and comment markers inside', () => {
+		const source = "const t = `it's \"x\" // /* ${1}\n`;\nimport { a } from 'vite';\n/* end */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('does not read an import written inside a string', () => {
+		const source = "const a = \"import x from 'vite'\";\nconst b = 'export * from \"svelte\"';\nconst c = `import('vite')`;";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual([]);
+	});
+
+	it('does not read an import written inside a string as an outward edge', () => {
+		const source = "const a = \"import { b } from '../domain/b.js'\";";
+		expect(rules({ 'src/entities/a.ts': source })).toEqual([]);
+	});
+
+	it('does not read a comment marker inside a string as a comment', () => {
+		const source = "const a = '/*'; import { b } from 'vite'; const c = '*/';";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('lets a multi-line string hold a statement-like line without effect', () => {
+		const source = "const a = `\nimport x from 'vite';\n`;";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual([]);
+	});
+
+	it('reads the specifier text from the right string when several precede it', () => {
+		const source = "const a = 'x'; const b = 'y'; import { c } from '../domain/c.js';";
+		expect(checkRings({ 'src/entities/a.ts': source })[0]?.detail).toBe('entities imports domain (src/domain/c.ts)');
+	});
+
+	it('allows a type-only vite import inside the compiler and frontmatter chains', () => {
+		const v = checkRings({
+			'src/compiler.ts': "import type { Plugin } from 'vite';\nexport { a } from './domain/a.js';",
+			'src/frontmatter.ts': "import type { Plugin } from 'vite';\nexport type { S } from 'svelte/compiler';\nexport { a } from './domain/a.js';",
+			'src/domain/a.ts': "import type { Plugin } from 'vite';"
+		});
+		expect(v).toEqual([]);
+	});
+});
+
 /* Fuzz: random file and import graphs drawn from the rank table. */
 
-const FIXED_SEEDS = [1, 2, 3, 0xc0ffee, 0xdeadbeef];
-const SEEDS =
-	process.env.FUZZ_FIXED_ONLY === '1' ? FIXED_SEEDS : [...FIXED_SEEDS, Math.floor(Math.random() * 2 ** 32)];
-const ITERATIONS = process.env.FUZZ_FIXED_ONLY === '1' ? 50 : 200;
-
-function prng(seed: number): () => number {
-	let a = seed >>> 0;
-	return () => {
-		a = (a + 0x6d2b79f5) >>> 0;
-		let t = a;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
+const RING_DIRS: Exclude<Ring, 'composition'>[] = ['entities', 'domain', 'infrastructure'];
 
 const SYNTAX: ((spec: string) => string)[] = [
 	(s) => `import { a } from '${s}';`,
@@ -318,22 +384,35 @@ const SYNTAX: ((spec: string) => string)[] = [
 	(s) => `import {\n\ta,\n\ttype b\n} from\n\t'${s}';`
 ];
 
-const RING_DIRS: Exclude<Ring, 'composition'>[] = ['entities', 'domain', 'infrastructure'];
+/** Lines that must never change what the checker reports: strings that look like comment or import syntax, and comments. */
+const NOISE = [
+	"const g = '**/*.md';",
+	"const u = 'https://example.dev/x';",
+	'const q = "it\'s /* here";',
+	"const h = [`/*`, '//'];",
+	'/** doc */',
+	'// import { a } from "../infrastructure/zzz.js";',
+	'/* import("vite"); */',
+	"const s = \"import { a } from '../infrastructure/zzz.js'\";",
+	"const d = 'import(\"vite\")';",
+	"const t = `export * from 'vite'`;"
+];
 
-function makeGraph(next: () => number) {
-	const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T;
+function makeGraph(next: Random) {
 	const paths = ['src/index.ts'];
 	const count = 2 + Math.floor(next() * 10);
-	for (let i = 0; i < count; i++) paths.push(`src/${pick(RING_DIRS)}/f${i}.ts`);
+	for (let i = 0; i < count; i++) paths.push(`src/${pick(next, RING_DIRS)}/f${i}.ts`);
 	const files: Files = {};
 	const outward: string[] = [];
 	for (const path of paths) {
 		const lines: string[] = [];
 		const edges = Math.floor(next() * 6);
 		for (let e = 0; e < edges; e++) {
-			const target = pick(paths);
+			if (next() < 0.5) lines.push(pick(next, NOISE));
+			const target = pick(next, paths);
 			const rel = relative(join('/', path, '..'), join('/', target)).replace(/\.ts$/, '.js');
-			lines.push(pick(SYNTAX)(rel.startsWith('.') ? rel : `./${rel}`));
+			lines.push(pick(next, SYNTAX)(rel.startsWith('.') ? rel : `./${rel}`));
+			if (next() < 0.5) lines.push(pick(next, NOISE));
 			if (RANKS[ringOf(target) as Ring] > RANKS[ringOf(path) as Ring]) outward.push(`${path} -> ${target}`);
 		}
 		files[path] = lines.join('\n');
@@ -342,22 +421,15 @@ function makeGraph(next: () => number) {
 }
 
 describe('ring check: fuzz', () => {
-	for (const seed of SEEDS) {
+	for (const seed of fuzzSeeds()) {
 		it(`reports every outward edge and no inward edge (seed ${seed})`, () => {
-			const next = prng(seed);
-			for (let i = 0; i < ITERATIONS; i++) {
+			runSeeded(seed, fuzzIterations(), (next) => {
 				const { files, outward } = makeGraph(next);
 				const violations = checkRings(files);
 				const reported = violations.map((v) => `${v.file} -> ${/\((.*)\)/.exec(v.detail)?.[1]}`);
-				try {
-					expect(violations.every((v) => v.rule === 'outward-import')).toBe(true);
-					expect(reported.sort()).toEqual(outward.sort());
-				} catch (error) {
-					throw new Error(`fuzz failure: seed ${seed}, iteration ${i}\n${JSON.stringify(files, null, 1)}`, {
-						cause: error
-					});
-				}
-			}
+				expect(violations.every((v) => v.rule === 'outward-import')).toBe(true);
+				expect(reported.sort()).toEqual(outward.sort());
+			});
 		});
 	}
 });
