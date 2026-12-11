@@ -1,6 +1,6 @@
 {
 	"name": "svelte-markdown-renderer",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "A dependency-free Vite plugin that compiles Markdown into Svelte 5 components.",
 	"license": "MPL-2.0",
 	"type": "module",
