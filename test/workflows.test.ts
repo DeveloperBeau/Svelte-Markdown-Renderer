@@ -12,7 +12,10 @@ const read = (name: string) => readFileSync(join(dir, name), 'utf8');
 describe('mutation report cleanup', () => {
 	it('keeps the uploaded report for one day only', () => {
 		const ci = read('ci.yml');
-		const step = ci.slice(ci.indexOf('- name: Upload mutation report'));
+		const start = ci.indexOf('- name: Upload mutation report');
+		const rest = ci.slice(start + 1);
+		const next = rest.search(/^\s+- name:/m);
+		const step = next === -1 ? rest : rest.slice(0, next);
 		expect(step).toContain('name: mutation-report');
 		expect(step).toMatch(/^\s+retention-days: 1$/m);
 	});
@@ -24,21 +27,43 @@ describe('mutation report cleanup', () => {
 			expect(wf).toMatch(/pull_request:\s*\n\s+types: \[closed\]/);
 		});
 
-		it('has actions: write permission', () => {
-			expect(wf).toMatch(/^\s+actions: write$/m);
-		});
-
 		it('deletes artifacts named mutation-report', () => {
 			expect(wf).toContain('name=mutation-report');
+			expect(wf).toContain('.expired == false');
 			expect(wf).toContain('--paginate');
 			expect(wf).toMatch(/-X DELETE/);
+		});
+
+		it('has actions: write as its only permission', () => {
+			const block = wf.match(/^permissions:\n((?:[ \t]+\S.*\n)+)/m)?.[1] ?? '';
+			expect(block.trim().split('\n').map((l) => l.trim())).toEqual(['actions: write']);
+		});
+
+		it('never runs on pull_request_target', () => {
+			expect(wf).not.toContain('pull_request_target');
+		});
+
+		it('skips fork pull requests', () => {
+			expect(wf).toMatch(
+				/^\s+if: github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/m,
+			);
+		});
+
+		it('only deletes artifacts of runs that belong to this pull request', () => {
+			expect(wf).toMatch(/PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}/);
+			expect(wf).toContain('.number == (env.PR_NUMBER | tonumber)');
+			expect(wf).toContain('actions/runs/$run/artifacts');
+		});
+
+		it('fails the job when a call fails', () => {
+			expect(wf).toContain('set -euo pipefail');
 		});
 
 		it('reads the branch from an env var, with no expression in the script', () => {
 			expect(wf).toMatch(/HEAD_BRANCH: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/);
 			const run = wf.slice(wf.indexOf('run: |'));
 			expect(run).not.toContain('${{');
-			expect(run).toContain('env.HEAD_BRANCH');
+			expect(run).toContain('"$HEAD_BRANCH"');
 		});
 
 		it('only uses actions pinned to a full commit sha', () => {
