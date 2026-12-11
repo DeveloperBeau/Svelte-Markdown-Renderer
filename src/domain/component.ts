@@ -7,9 +7,9 @@ import { parseInline } from './inline.js';
 import { indentedBlock, lineKind, SETEXT } from './lineKinds.js';
 import { BLANK, endOfLine, fail, noTrailingSpaces, posAt, scanTo, SPACE, type Context, type Line } from './source.js';
 
-const COMPONENT = /^[A-Z][A-Za-z0-9_]*$/;
-const PROP = /^[A-Za-z_$][\w$]*$/;
-const RESERVED_PROPS = new Set(['children', '__proto__', 'constructor', 'prototype']);
+export const COMPONENT = /^[A-Z][A-Za-z0-9_]*$/;
+export const PROP = /^[A-Za-z_$][\w$]*$/;
+export const RESERVED_PROPS = new Set(['children', '__proto__', 'constructor', 'prototype']);
 const URL_PROPS = new Set(['href', 'src']);
 const INTEGER = /^-?\d+$/;
 const DECIMAL = /^-?\d+\.\d+$/;
