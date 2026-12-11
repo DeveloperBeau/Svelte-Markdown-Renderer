@@ -23,6 +23,9 @@
 			"default": "./dist/frontmatter.js"
 		}
 	},
+	"engines": {
+		"node": ">=22.12"
+	},
 	"files": [
 		"dist"
 	],
