@@ -165,6 +165,12 @@ describe('validateOptions: elements', () => {
 		expect(message(base({ elements: { paragraph: { tag: null } } }))).toBe('Expected elements.paragraph.tag to be a string, but found null.');
 	});
 
+	it('rejects an element component name given as a list holding a valid name', () => {
+		expect(message(base({ elements: { lead: { component: ['Lead'], from: './L.svelte' } } }))).toBe(
+			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found an array.`
+		);
+	});
+
 	it.each(['lead', 'P x', 'Smr-x', ''])('rejects the element component name %j', (component) => {
 		expect(message(base({ elements: { lead: { component, from: './L.svelte' } } }))).toBe(
 			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found ${JSON.stringify(component)}.`

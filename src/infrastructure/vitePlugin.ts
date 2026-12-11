@@ -98,8 +98,9 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 		try {
 			return matches(file);
 		} catch {
-			return false;
+			// A throwing predicate counts as not included.
 		}
+		return false;
 	};
 	return {
 		name: NAME,
