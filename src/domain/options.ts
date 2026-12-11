@@ -176,8 +176,10 @@ export function validateOptions<T>(options: MarkdownOptions<T>): void {
 	const unknown = Object.keys(given).find((key) => !KEYS.includes(key));
 	if (unknown !== undefined) fail(`Expected only known options (${KEYS.join(', ')}), but found ${JSON.stringify(unknown)}.`);
 	const { include, exclude, elements, components, layout, frontmatter, headingLevels, allowedSchemes, urlProps } = given;
-	if (!isFilter(include) && typeof include !== 'function') {
-		fail(`Expected include to be a glob, a RegExp, a list of them or a function, but found ${describe(include)}.`);
+	// An empty list would make Vite's createFilter match every file, so it is refused.
+	const empty = Array.isArray(include) && include.length === 0;
+	if ((!isFilter(include) && typeof include !== 'function') || empty) {
+		fail(`Expected include to be a glob, a RegExp, a non-empty list of them or a function, but found ${describe(include)}.`);
 	}
 	if (exclude !== undefined && !isFilter(exclude)) {
 		fail(`Expected exclude to be a glob, a RegExp or a list of them, but found ${describe(exclude)}.`);

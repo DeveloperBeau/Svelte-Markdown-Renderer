@@ -39,7 +39,7 @@ describe('validateOptions: success', () => {
 	});
 
 	it('accepts every include and exclude form', () => {
-		for (const include of ['a', /a/, ['a', /b/], [], (id: string) => id.endsWith('.md')]) {
+		for (const include of ['a', /a/, ['a', /b/], [/b/], (id: string) => id.endsWith('.md')]) {
 			expect(() => validateOptions({ include })).not.toThrow();
 		}
 		for (const exclude of [undefined, 'a', /a/, ['a', /b/], []]) {
@@ -108,10 +108,11 @@ describe('validateOptions: include and exclude', () => {
 		[1, '1'],
 		[null, 'null'],
 		[{}, 'an object'],
+		[[], 'an array'],
 		[['a', 1], 'an array'],
 		[[() => true], 'an array']
 	])('rejects include %j', (include, found) => {
-		expect(message({ include })).toBe(`Expected include to be a glob, a RegExp, a list of them or a function, but found ${found}.`);
+		expect(message({ include })).toBe(`Expected include to be a glob, a RegExp, a non-empty list of them or a function, but found ${found}.`);
 	});
 
 	it.each([
