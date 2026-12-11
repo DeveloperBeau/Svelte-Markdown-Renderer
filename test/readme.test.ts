@@ -199,6 +199,18 @@ describe('README examples', () => {
 			await writeFile(file, fence.body);
 			files.push(file);
 		}
+		// A ?metadata import must get the declared type, not `any`: the expect-error fails if the error goes away.
+		const usage = join(dir, 'usage.ts');
+		await writeFile(
+			usage,
+			[
+				"import { metadata } from './posts/hello.md?metadata';",
+				'export const title: string | undefined = metadata.title;',
+				'// @ts-expect-error The metadata is a record of strings.',
+				'export const wrong: number = metadata;'
+			].join('\n')
+		);
+		files.push(usage);
 		const program = ts.createProgram([...files, join(ROOT, 'node_modules', 'vite', 'client.d.ts')], {
 			strict: true,
 			noEmit: true,

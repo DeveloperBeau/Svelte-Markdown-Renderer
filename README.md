@@ -33,7 +33,7 @@ build with the file, line and column. Nothing is changed silently.
 npm install --save-dev svelte-markdown-renderer
 ```
 
-You need Node 22.12 or later, Svelte 5 and Vite 8.
+You need Node 22.12 or later, Svelte 5.60 or later and Vite 8.4 or later.
 
 ## Set up
 
@@ -85,7 +85,9 @@ Expected a .md file matched by include, but this one is not in include; add it t
 ### TypeScript
 
 Declare the module shape of `.md` files, for example in `src/markdown.d.ts`. `MarkdownModule` takes the type of
-your metadata. Without a `frontmatter` validator, the metadata is `Record<string, string>`.
+your metadata. Without a `frontmatter` validator, the metadata is `Record<string, string>`. The second
+declaration types `?metadata` imports, such as `import { metadata } from './posts/hello.md?metadata'`, which
+`*.md` does not match.
 
 <!-- check: types name=markdown.d.ts -->
 ```ts
@@ -94,6 +96,12 @@ declare module '*.md' {
 
 	const component: MarkdownModule['default'];
 	export default component;
+	export const metadata: MarkdownModule['metadata'];
+}
+
+declare module '*.md?metadata' {
+	import type { MarkdownModule } from 'svelte-markdown-renderer';
+
 	export const metadata: MarkdownModule['metadata'];
 }
 ```
@@ -480,12 +488,12 @@ export default defineConfig({
 
 <!-- check: compiles options=components -->
 ````md
-## Install
+## Brewing notes
 
 <Note>No import needed here.</Note>
 
-```sh
-npm install
+```ts
+const tea = steep('green', 3);
 ```
 ````
 
@@ -498,8 +506,9 @@ Two rules come with the package:
 
 - `leadParagraph()` turns the first top-level paragraph into a `lead`.
 - `wrapSections({ level, element?, breakOn? })` wraps each heading of `level`, and the nodes after it, in a
-  `group` (`element`, by default `section`). A group ends at the next heading of `level` or a higher one, or at
-  a top-level component named in `breakOn`.
+  `group` (`element`, by default `section`). A group ends at the next heading of the same level or a shallower
+  one (with `level: 3`, a `##` or `###` closes the section, and a `####` stays inside it), or at a top-level
+  component named in `breakOn`.
 
 Write your own with the `LayoutRule` and `LayoutNode` types. A group may use only the group elements listed in
 [Elements](#elements). Heading levels must stay inside `headingLevels`.
@@ -574,6 +583,9 @@ The package has three entry points.
 - **Styles and mapped elements.** A post's `<style>` with an element selector, such as `p { }`, for an element
   mapped to a component gets a Svelte `css_unused_selector` warning. The post has no `<p>` of its own to style.
   Use `:global(...)` or a class in the component instead.
+- **Errors in a post's own Svelte code.** An error inside a post's `<script>`, or in a component's props, is
+  reported by Svelte or TypeScript against the generated Svelte source, not the `.md` file. Version 0.1.0 has
+  no line mapping back to the post.
 - **`exclude` is not a secret.** In dev, Vite serves raw files under the root, `.md` files included, whatever
   `exclude` says. Keep drafts you do not want seen out of the project.
 - **`server.fs.allow`.** Keep posts inside Vite's `server.fs.allow`. In dev and in Vitest, the plugin refuses
