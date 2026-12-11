@@ -4,7 +4,7 @@
 
 import { existsSync } from 'node:fs';
 import { request } from 'node:http';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
@@ -57,11 +57,12 @@ async function project(): Promise<{ dir: string; root: string }> {
 }
 
 /** Runs `body` against a dev server for `root` on a free port, closing the server afterwards. */
-async function withServer(root: string, body: (port: number) => Promise<void>): Promise<void> {
+async function withServer(root: string, body: (port: number) => Promise<void>, preserveSymlinks = false): Promise<void> {
 	const server: ViteDevServer = await createServer({
 		root,
 		configFile: false,
 		logLevel: 'silent',
+		resolve: { preserveSymlinks },
 		server: { port: 0, strictPort: false, ws: false },
 		plugins: [svelteMarkdown({ include: 'src/**/*.md', exclude: 'src/drafts/**' })]
 	});
@@ -128,6 +129,35 @@ describe('dev server: letter-case aliases', () => {
 			const ok = await raw(port, forged(`${root}/src/post.md`));
 			expect(ok.status).toBe(200);
 		});
+	});
+});
+
+describe('dev server: posts in a symlinked folder', () => {
+	it('loads them by default, since Vite resolves ids to real paths', { timeout: 30000 }, async () => {
+		const { root } = await project();
+		await mkdir(join(root, 'src', 'real'));
+		await writeFile(join(root, 'src', 'real', 'linked.md'), '---\ntitle: Linked post\n---\n');
+		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), 'dir');
+		await withServer(root, async (port) => {
+			const ok = await raw(port, '/src/link/linked.md?metadata&import');
+			expect(ok.status).toBe(200);
+			expect(ok.text).toContain('Linked post');
+		});
+	});
+
+	it('refuses them on purpose with resolve.preserveSymlinks on, since the id is then not the real path', { timeout: 30000 }, async () => {
+		const { root } = await project();
+		await mkdir(join(root, 'src', 'real'));
+		await writeFile(join(root, 'src', 'real', 'linked.md'), '---\ntitle: Linked post\n---\n');
+		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), 'dir');
+		await withServer(
+			root,
+			async (port) => {
+				refused(await raw(port, '/src/link/linked.md?metadata&import'), 'linked.md', 'symlinked post with preserveSymlinks');
+				expect((await raw(port, '/src/real/linked.md?metadata&import')).status).toBe(200);
+			},
+			true
+		);
 	});
 });
 

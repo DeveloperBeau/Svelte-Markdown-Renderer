@@ -9,7 +9,7 @@ import type { Plugin, ResolvedConfig, Rollup } from 'vite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { MarkdownOptions } from '../src/entities/options.js';
-import { metadataId, rethrow, svelteMarkdown, toRollupError } from '../src/infrastructure/vitePlugin.js';
+import { metadataId, rethrow, sameFile, svelteMarkdown, toRollupError } from '../src/infrastructure/vitePlugin.js';
 
 /** The realpath the plugin sees: by default each path is its own real path, so tests need no real files. */
 const real = vi.hoisted(() => ({ native: (file: string): string => file }));
@@ -248,7 +248,8 @@ describe('svelteMarkdown: the metadata module', () => {
 
 	it.each([
 		['a case alias', (file: string) => file.toLowerCase()],
-		['a symlinked path', () => `${ROOT}/real/post.md`],
+		// With resolve.preserveSymlinks on, Vite keeps the symlink path in the id; such posts are refused on purpose.
+		['the target of a symlink the id goes through (preserveSymlinks)', () => `${ROOT}/real/post.md`],
 		['a path spelled with other separators', (file: string) => file.split('/').join('\\')]
 	])('throws the fixed error from resolveId and load when the real path is %s', async (_, native) => {
 		const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
@@ -261,6 +262,17 @@ describe('svelteMarkdown: the metadata module', () => {
 			const ctx = context();
 			expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(file)))).toEqual(FORGED);
 			expect(ctx.addWatchFile).not.toHaveBeenCalled();
+		} finally {
+			real.native = (path: string) => path;
+		}
+	});
+
+	it('refuses a real path whose first folder differs in case, since only a drive letter may', async () => {
+		const made = plugin({ include: '**/*.md' });
+		real.native = (file: string) => file.replace(/^\/proj/, '/PROJ');
+		try {
+			// Only a drive letter may differ in case: on this platform /PROJ is another folder, so it is refused.
+			expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(`${ROOT}/a.md`)))).toEqual(FORGED);
 		} finally {
 			real.native = (path: string) => path;
 		}
@@ -437,5 +449,27 @@ describe('toRollupError and rethrow', () => {
 		const foreign = Object.assign(new Error('m'), { name: 'MarkdownError', file: '/a.md', line: 1, column: 1 });
 		expect(() => rethrow(ctx, foreign, '/a.md', 'x')).toThrow(expect.objectContaining({ message: '/a.md:1:1: m' }));
 		expect(ctx.error).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('sameFile', () => {
+	it.each([
+		['C:/proj/src/a.md', 'C:/proj/src/a.md'],
+		['c:/proj/src/a.md', 'C:/proj/src/a.md'],
+		['C:/proj/src/a.md', 'c:/proj/src/a.md'],
+		['/proj/src/a.md', '/proj/src/a.md']
+	])('accepts real path %j for id %j', (real_, file) => {
+		expect(sameFile(real_, file)).toBe(true);
+	});
+
+	it.each([
+		['C:/proj/drafts/a.md', 'C:/proj/Drafts/a.md'],
+		['c:/proj/drafts/a.md', 'C:/proj/DRAFTS/a.md'],
+		['D:/proj/src/a.md', 'C:/proj/src/a.md'],
+		['/proj/real/a.md', '/proj/link/a.md'],
+		['/Proj/src/a.md', '/proj/src/a.md'],
+		['C:/proj/src/a.md', 'C:/proj/src/a.MD']
+	])('refuses real path %j for id %j', (real_, file) => {
+		expect(sameFile(real_, file)).toBe(false);
 	});
 });

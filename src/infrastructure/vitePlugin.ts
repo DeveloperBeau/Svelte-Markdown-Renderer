@@ -43,6 +43,20 @@ export function metadataId(file: string): string {
 	return METADATA_PREFIX + file + METADATA_SUFFIX;
 }
 
+/** The path with a leading Windows drive letter in upper case, which Windows APIs may report in either case. */
+function driveUpper(path: string): string {
+	return path.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+}
+
+/**
+ * Whether `real` (from `realpathSync.native`, with the platform separator) is the path `file` (a Vite id, with
+ * "/"): equal once separators are "/" and a leading drive letter is upper case. Any other difference, in letter
+ * case or through a symlink, means `file` is not the file's own real path.
+ */
+export function sameFile(real: string, file: string): boolean {
+	return driveUpper(real.split(sep).join('/')) === driveUpper(file);
+}
+
 /** A query-less `.md` file id, which is not a virtual module. */
 function isMarkdownFile(id: string): boolean {
 	return MD.test(id) && !id.includes('?') && !id.startsWith('\0');
@@ -106,14 +120,16 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 		}
 	};
 	/**
-	 * The gate for a path about to be read: it must also be the file's own real path. On a case-insensitive
+	 * The gate for a path about to be read: it must also be the file's own real path (a Windows drive letter may
+	 * differ in case, nothing else may). On a case-insensitive
 	 * filesystem `src/Drafts/x.md` reads `src/drafts/x.md` while exclude (case-sensitive) misses it, and a symlink
-	 * reads a file by another path, so any difference refuses. A missing file is refused the same way.
+	 * reads a file by another path, so any difference refuses: with Vite's `resolve.preserveSymlinks` on, posts
+	 * reached through a symlink are refused on purpose. A missing file is refused the same way.
 	 */
 	const readable = (file: string): boolean => {
 		if (!gate(file).included) return false;
 		try {
-			return realpathSync.native(file).split(sep).join('/') === file;
+			return sameFile(realpathSync.native(file), file);
 		} catch {
 			// A file that does not exist has no real path.
 		}
