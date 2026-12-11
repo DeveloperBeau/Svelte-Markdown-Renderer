@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { dirname, posix, resolve } from 'node:path';
+import { posix, resolve, sep } from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metadataId, svelteMarkdown } from '../src/infrastructure/vitePlugin.js';
@@ -25,7 +25,15 @@ vi.mock('node:fs/promises', async (original) => ({
 import { fuzzIterations, fuzzSeeds, pick, runSeeded, type Random } from './fuzz/prng.js';
 import { oneIn, some } from './fuzz/rng.js';
 
-const ROOT = '/proj';
+const { dirname, join } = posix;
+/** An absolute root as Vite would give it: /proj, or a drive-letter path such as D:/proj on Windows. */
+const ROOT = resolve('/proj').split(sep).join('/');
+/** ROOT as a regular expression source. */
+const ROOT_RE = ROOT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A path under ROOT/src/posts but not ROOT/src/posts/drafts, ending in ".md" with no "?", "#" or "\0". */
+const POST = new RegExp(`^${ROOT_RE}/src/posts/(?!drafts/)[^?#\\0]*\\.md$`);
+/** Whether the part of `file` after ROOT holds an upper-case letter (ROOT's own drive letter does not count). */
+const upper = (file: string) => file.slice(ROOT.length) !== file.slice(ROOT.length).toLowerCase();
 const SEGMENTS = ['a', 'b-c', '_d', 'ü', 'x y', '1', 'md', 'post.md', '.hidden'];
 /** Query text, including look-alikes of the one exact query this plugin resolves. */
 const QUERY_PIECES = ['metadata', 'raw', 'svelte', '&', '=', 'type=style', 'lang.css', '.md', '?', '#', 'url', 'v=1a2b', 'x'];
@@ -37,7 +45,7 @@ const context = {
 		throw error;
 	},
 	async resolve(source: string, importer: string) {
-		return { id: resolve(dirname(importer), source) };
+		return { id: join(dirname(importer), source) };
 	}
 };
 
@@ -110,7 +118,7 @@ const SLASHES = ['/', '/', '/', '//', '/./', '/x/../', '/drafts/../', '/../posts
  */
 function oracle(file: string): boolean {
 	// The modelled filesystem is case-insensitive with every real name in lower case, so only that spelling is real.
-	return posix.normalize(file) === file && file === file.toLowerCase() && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file);
+	return posix.normalize(file) === file && file.startsWith(ROOT) && !upper(file) && POST.test(file);
 }
 
 /** Endings and insertions that try to make a path look like an included .md file. */
@@ -161,7 +169,7 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 				}
 				drawn[included ? 'included' : 'refused']++;
 				// A case alias that include and exclude (both case-sensitive) and the other checks would let through.
-				const aliased = file !== file.toLowerCase() && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file) && posix.normalize(file) === file;
+				const aliased = upper(file) && POST.test(file) && posix.normalize(file) === file;
 				if (aliased) drawn.cased++;
 				// An unnormalised path under src/posts (the doubled-slash exclude bypass shape), which must still be refused.
 				if (posix.normalize(file) !== file && /\/posts\/.*\.md$/.test(file) && !/[?#\0]/.test(file)) drawn.unnormalised++;

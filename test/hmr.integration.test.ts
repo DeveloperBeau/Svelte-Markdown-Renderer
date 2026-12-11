@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { posix, sep } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createServer, type EnvironmentModuleNode, type Plugin, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,7 +11,11 @@ import type { Component } from 'svelte';
 import { svelteMarkdown } from '../dist/index.js';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
 
-const EXAMPLE = join(import.meta.dirname, '..', 'example');
+/** Paths as Vite writes ids: "/" separators on every platform, so they compare equal to ids and errors. */
+const slash = (path: string) => path.split(sep).join('/');
+const { join } = posix;
+
+const EXAMPLE = join(slash(import.meta.dirname), '..', 'example');
 const METADATA_ID = (file: string) => `\0svelte-markdown-renderer:metadata:${file}.smr-metadata.js`;
 const TIMEOUT = 5000;
 
@@ -64,7 +68,7 @@ afterEach(async () => {
  */
 async function workspace(): Promise<{ root: string; outside: string }> {
 	await mkdir(TMP_ROOT, { recursive: true });
-	const dir = await realpath(await mkdtemp(join(TMP_ROOT, 'hmr-')));
+	const dir = slash(await realpath(await mkdtemp(join(slash(TMP_ROOT), 'hmr-'))));
 	dirs.push(dir);
 	const root = join(dir, 'app');
 	await cp(EXAMPLE, root, { recursive: true });

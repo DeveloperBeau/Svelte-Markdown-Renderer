@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { posix, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build } from 'vite';
@@ -11,7 +11,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { svelteMarkdown } from '../dist/index.js';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
 
-const EXAMPLE = join(import.meta.dirname, '..', 'example');
+/** Paths as Vite writes ids: "/" separators on every platform, so they compare equal to ids and errors. */
+const slash = (path: string) => path.split(sep).join('/');
+const { join } = posix;
+
+const EXAMPLE = join(slash(import.meta.dirname), '..', 'example');
 let outDirs: string[] = [];
 
 afterEach(async () => {
@@ -22,7 +26,7 @@ afterEach(async () => {
 /** A fresh output folder inside the repo, so the built server bundle can import svelte from node_modules. */
 async function outDir(): Promise<string> {
 	await mkdir(TMP_ROOT, { recursive: true });
-	const dir = await mkdtemp(join(TMP_ROOT, 'example-'));
+	const dir = slash(await mkdtemp(join(slash(TMP_ROOT), 'example-')));
 	outDirs.push(dir);
 	return dir;
 }

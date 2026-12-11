@@ -6,11 +6,15 @@ import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { posix, sep } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { svelteMarkdown } from '../dist/index.js';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
+
+/** Paths as Vite writes ids: "/" separators on every platform, so they compare equal to ids and errors. */
+const slash = (path: string) => path.split(sep).join('/');
+const { join } = posix;
 
 const FIXED = 'Expected the metadata id of a file matched by include: ?metadata is only for included files.';
 
@@ -22,6 +26,12 @@ afterEach(async () => {
 });
 
 /** The URL Vite serves a metadata module id at: `\0` becomes `__x00__` under `/@id/`. */
+/** The URL Vite serves an absolute path at: `/@fs/` and the path, which on Windows starts with its drive letter. */
+/** A folder link: a junction on Windows, which needs no extra privilege there. */
+const LINK = process.platform === 'win32' ? 'junction' : 'dir';
+
+const fsUrl = (file: string) => `/@fs${file.startsWith('/') ? '' : '/'}${file}`;
+
 const forged = (file: string) => `/@id/__x00__svelte-markdown-renderer:metadata:${file}.smr-metadata.js`;
 
 /**
@@ -44,7 +54,7 @@ function raw(port: number, path: string): Promise<{ status: number; text: string
 /** A project with an included post, an excluded draft and a secret post outside the root. */
 async function project(): Promise<{ dir: string; root: string }> {
 	await mkdir(TMP_ROOT, { recursive: true });
-	const dir = await realpath(await mkdtemp(join(TMP_ROOT, 'forged-')));
+	const dir = slash(await realpath(await mkdtemp(join(slash(TMP_ROOT), 'forged-'))));
 	dirs.push(dir);
 	const root = join(dir, 'app');
 	await mkdir(join(root, 'src', 'drafts'), { recursive: true });
@@ -78,7 +88,7 @@ async function withServer(root: string, body: (port: number) => Promise<void>, p
 function refused(response: { status: number; text: string }, path: string, what: string): void {
 	expect(response.status, what).toBe(500);
 	expect(response.text, what).toContain(FIXED);
-	for (const leak of ['SECRET', 'KEY-123', 'title:', 'ENOENT', 'no such file', 'password', ' | ', path]) {
+	for (const leak of ['SECRET', 'KEY-123', 'title:', 'ENOENT', 'no such file', 'password', ' | ', path, path.split('/').join('\\')]) {
 		expect(response.text, `${what} leaks ${leak}`).not.toContain(leak);
 	}
 }
@@ -97,8 +107,8 @@ describe('dev server: requests built to get around the gate', () => {
 			refused(await raw(port, forged(gone)), gone, 'missing included file');
 			const outside = join(dir, 'secret', 'draft.md');
 			const missing = join(dir, 'secret', 'missing.md');
-			const existing = await raw(port, `/@fs${outside}?metadata&import`);
-			const absent = await raw(port, `/@fs${missing}?metadata&import`);
+			const existing = await raw(port, `${fsUrl(outside)}?metadata&import`);
+			const absent = await raw(port, `${fsUrl(missing)}?metadata&import`);
 			refused(existing, outside, '/@fs/ outside the root');
 			refused(absent, missing, '/@fs/ missing outside the root');
 			expect(existing.text.split(outside).join('<path>')).toBe(absent.text.split(missing).join('<path>'));
@@ -137,7 +147,7 @@ describe('dev server: posts in a symlinked folder', () => {
 		const { root } = await project();
 		await mkdir(join(root, 'src', 'real'));
 		await writeFile(join(root, 'src', 'real', 'linked.md'), '---\ntitle: Linked post\n---\n');
-		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), 'dir');
+		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), LINK);
 		await withServer(root, async (port) => {
 			const ok = await raw(port, '/src/link/linked.md?metadata&import');
 			expect(ok.status).toBe(200);
@@ -149,7 +159,7 @@ describe('dev server: posts in a symlinked folder', () => {
 		const { root } = await project();
 		await mkdir(join(root, 'src', 'real'));
 		await writeFile(join(root, 'src', 'real', 'linked.md'), '---\ntitle: Linked post\n---\n');
-		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), 'dir');
+		await symlink(join(root, 'src', 'real'), join(root, 'src', 'link'), LINK);
 		await withServer(
 			root,
 			async (port) => {
@@ -164,7 +174,7 @@ describe('dev server: posts in a symlinked folder', () => {
 describe('dev server: forged metadata ids', () => {
 	it('answers every forged /@id/ request with one fixed error and never the file', { timeout: 30000 }, async () => {
 		await mkdir(TMP_ROOT, { recursive: true });
-		const dir = await realpath(await mkdtemp(join(TMP_ROOT, 'forged-')));
+		const dir = slash(await realpath(await mkdtemp(join(slash(TMP_ROOT), 'forged-'))));
 		dirs.push(dir);
 		const root = join(dir, 'app');
 		await mkdir(join(root, 'src', 'drafts'), { recursive: true });

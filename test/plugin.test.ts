@@ -4,7 +4,7 @@
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { posix, resolve, sep } from 'node:path';
 import type { Plugin, ResolvedConfig, Rollup } from 'vite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
@@ -18,7 +18,11 @@ vi.mock('node:fs', async (original) => ({
 	realpathSync: { native: (file: string) => real.native(file) }
 }));
 
-const ROOT = '/proj';
+/** Paths as Vite writes ids: "/" separators on every platform. */
+const slash = (path: string) => path.split(sep).join('/');
+const { dirname, join } = posix;
+/** An absolute root as Vite would give it: /proj, or a drive-letter path such as D:/proj on Windows. */
+const ROOT = slash(resolve('/proj'));
 const PREFIX = '\0svelte-markdown-renderer:metadata:';
 
 const FORGED = {
@@ -37,7 +41,7 @@ function context(over: Record<string, unknown> = {}) {
 			throw error;
 		},
 		async resolve(source: string, importer: string | undefined) {
-			return { id: resolve(dirname(importer ?? `${ROOT}/x`), source) };
+			return { id: join(dirname(importer ?? `${ROOT}/x`), source) };
 		},
 		addWatchFile: vi.fn(),
 		...over
@@ -105,7 +109,7 @@ describe('svelteMarkdown: include', () => {
 
 	it('resolves globs against the working folder before Vite resolves the config', () => {
 		const made = plugin({ include: 'src/**/*.md' }, null);
-		expect(compiled(transform(made, 'a', join(process.cwd(), 'src', 'x.md')))).toContain('<p>{"a"}</p>');
+		expect(compiled(transform(made, 'a', join(slash(process.cwd()), 'src', 'x.md')))).toContain('<p>{"a"}</p>');
 		expect(() => transform(made, 'a', `${ROOT}/src/x.md`)).toThrow(/not in include/);
 	});
 
@@ -203,7 +207,7 @@ describe('svelteMarkdown: the metadata module', () => {
 	let dir = '';
 
 	beforeAll(async () => {
-		dir = await realpath(await mkdtemp(join(tmpdir(), 'smr-plugin-')));
+		dir = slash(await realpath(await mkdtemp(join(slash(tmpdir()), 'smr-plugin-'))));
 		await mkdir(join(dir, 'src', 'a'), { recursive: true });
 		await writeFile(join(dir, 'src', 'a', 'post.md'), '---\ntitle: "Post"\n---\n## Body <not parsed\n');
 		await writeFile(join(dir, 'src', 'a', 'bad.md'), '---\ntitle "x"\n---\n');
@@ -250,7 +254,6 @@ describe('svelteMarkdown: the metadata module', () => {
 		['a case alias', (file: string) => file.toLowerCase()],
 		// With resolve.preserveSymlinks on, Vite keeps the symlink path in the id; such posts are refused on purpose.
 		['the target of a symlink the id goes through (preserveSymlinks)', () => `${ROOT}/real/post.md`],
-		['a path spelled with other separators', (file: string) => file.split('/').join('\\')]
 	])('throws the fixed error from resolveId and load when the real path is %s', async (_, native) => {
 		const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
 		const file = `${ROOT}/src/Drafts/post.md`;
@@ -269,9 +272,9 @@ describe('svelteMarkdown: the metadata module', () => {
 
 	it('refuses a real path whose first folder differs in case, since only a drive letter may', async () => {
 		const made = plugin({ include: '**/*.md' });
-		real.native = (file: string) => file.replace(/^\/proj/, '/PROJ');
+		real.native = (file: string) => file.replace(ROOT, ROOT.toUpperCase());
 		try {
-			// Only a drive letter may differ in case: on this platform /PROJ is another folder, so it is refused.
+			// Only a drive letter may differ in case: PROJ is another folder, so it is refused.
 			expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(`${ROOT}/a.md`)))).toEqual(FORGED);
 		} finally {
 			real.native = (path: string) => path;
@@ -473,5 +476,11 @@ describe('sameFile', () => {
 		['/proj/a:b.md', '/proj/A:b.md']
 	])('refuses real path %j for id %j', (real_, file) => {
 		expect(sameFile(real_, file)).toBe(false);
+	});
+
+	it('reads the platform separator in the real path as "/", and a backslash elsewhere as part of a name', () => {
+		// On Windows "\\" separates folders, so this is the same file; elsewhere it is a character in one long name.
+		expect(sameFile('C:\\proj\\a.md', 'C:/proj/a.md')).toBe(sep === '\\');
+		expect(sameFile(`${ROOT}/a.md`.split('/').join(sep), `${ROOT}/a.md`)).toBe(true);
 	});
 });

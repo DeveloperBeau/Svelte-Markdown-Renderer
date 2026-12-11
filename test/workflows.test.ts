@@ -50,3 +50,36 @@ describe('mutation report cleanup', () => {
 		});
 	});
 });
+
+describe('windows job in ci.yml', () => {
+	const ci = read('ci.yml');
+	const job = ci.slice(ci.indexOf('\n  windows:'));
+
+	it('exists and runs on windows-latest for pull requests', () => {
+		expect(ci).toContain('\n  windows:\n');
+		expect(job).toMatch(/^\s+runs-on: windows-latest$/m);
+		expect(job).toMatch(/^\s+if: github\.event_name == 'pull_request'$/m);
+	});
+
+	it('installs without scripts on Node 24, then builds and runs the unit and integration tests', () => {
+		const steps = ['run: npm ci --ignore-scripts', 'run: npm run build', 'run: npm test'];
+		const at = steps.map((step) => job.indexOf(step));
+		expect(at.every((index) => index > 0)).toBe(true);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		expect(job).toMatch(/^\s+node-version: 24$/m);
+		expect(job).not.toContain('stryker');
+		expect(job).not.toContain('coverage');
+	});
+
+	it('uses the same pinned checkout and setup-node as the Linux job', () => {
+		const uses = (text: string) => [...text.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+		const linux = uses(ci.slice(0, ci.indexOf('\n  windows:')));
+		const windows = uses(job);
+		expect(windows).toHaveLength(2);
+		for (const action of windows) {
+			expect(action).toMatch(/@[0-9a-f]{40}$/);
+			expect(linux).toContain(action);
+		}
+	});
+});
+

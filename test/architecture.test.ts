@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkRings, RANKS, ringOf, type Files, type Ring } from './helpers/ringCheck.js';
 import { fuzzIterations, fuzzSeeds, pick, runSeeded, type Random } from './fuzz/prng.js';
@@ -560,7 +560,7 @@ function makeGraph(next: Random) {
 		for (let e = 0; e < edges; e++) {
 			if (next() < 0.5) lines.push(pick(next, NOISE));
 			const target = pick(next, paths);
-			const rel = relative(join('/', path, '..'), join('/', target)).replace(/\.ts$/, '.js');
+			const rel = posix.relative(posix.join('/', path, '..'), posix.join('/', target)).replace(/\.ts$/, '.js');
 			lines.push(pick(next, SYNTAX)(rel.startsWith('.') ? rel : `./${rel}`));
 			if (next() < 0.5) lines.push(pick(next, NOISE));
 			if (RANKS[ringOf(target) as Ring] > RANKS[ringOf(path) as Ring]) outward.push(`${path} -> ${target}`);

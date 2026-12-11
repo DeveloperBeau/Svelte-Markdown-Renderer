@@ -10,5 +10,6 @@ import { join } from 'node:path';
 export default function setup(): void {
 	const root = join(import.meta.dirname, '..', '..');
 	rmSync(join(root, 'dist'), { recursive: true, force: true });
-	execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
+	// On Windows npm is npm.cmd, which Node runs only through a shell.
+	execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
 }

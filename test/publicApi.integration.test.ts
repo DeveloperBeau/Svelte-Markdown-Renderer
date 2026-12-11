@@ -12,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
 
 const run = promisify(execFile);
+/** Runs npm, which is npm.cmd on Windows and so needs a shell there. */
+const npm = (args: string[], cwd: string) => run('npm', args, { cwd, shell: process.platform === 'win32' });
 const ROOT = join(import.meta.dirname, '..');
 const DIST = join(ROOT, 'dist');
 const NAME = 'svelte-markdown-renderer';
@@ -49,14 +51,10 @@ let installed = '';
 beforeAll(async () => {
 	await mkdir(TMP_ROOT, { recursive: true });
 	installed = await realpath(await mkdtemp(join(TMP_ROOT, 'pack-')));
-	const { stdout } = await run('npm', ['pack', '--pack-destination', installed, '--ignore-scripts', '--silent'], { cwd: ROOT });
+	const { stdout } = await npm(['pack', '--pack-destination', installed, '--ignore-scripts', '--silent'], ROOT);
 	const tarball = join(installed, stdout.trim().split('\n').at(-1) as string);
 	await writeFile(join(installed, 'package.json'), JSON.stringify({ name: 'probe', private: true, type: 'module' }));
-	await run(
-		'npm',
-		['install', tarball, '--no-save', '--ignore-scripts', '--legacy-peer-deps', '--offline', '--no-audit', '--no-fund', '--silent'],
-		{ cwd: installed }
-	);
+	await npm(['install', tarball, '--no-save', '--ignore-scripts', '--legacy-peer-deps', '--offline', '--no-audit', '--no-fund', '--silent'], installed);
 }, 120000);
 
 afterAll(async () => {

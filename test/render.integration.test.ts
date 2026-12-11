@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { posix, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build } from 'vite';
@@ -14,6 +14,10 @@ import { INJECTIONS, RENDER_INJECTIONS, type Injection } from './fuzz/injections
 import { fuzzSeeds, pick, prng, type Random } from './fuzz/prng.js';
 import { blockTexts } from './helpers/htmlText.js';
 import { fixture, renderGenerated, TMP_ROOT, useRenderCleanup } from './helpers/renderGenerated.js';
+
+/** Paths as Vite writes ids: "/" separators on every platform, so they compare equal to ids and errors. */
+const slash = (path: string) => path.split(sep).join('/');
+const { join } = posix;
 
 useRenderCleanup();
 
@@ -53,7 +57,7 @@ afterEach(async () => {
 /** A fresh app folder inside the repo (so svelte resolves from node_modules) with the stub modules posts import. */
 async function app(): Promise<string> {
 	await mkdir(TMP_ROOT, { recursive: true });
-	const dir = await realpath(await mkdtemp(join(TMP_ROOT, 'vite-')));
+	const dir = slash(await realpath(await mkdtemp(join(slash(TMP_ROOT), 'vite-'))));
 	dirs.push(dir);
 	await mkdir(join(dir, 'pages'));
 	await mkdir(join(dir, 'lib'));
