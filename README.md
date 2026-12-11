@@ -146,7 +146,7 @@ A post is optional frontmatter, then Markdown. This post:
 ---
 title: Hello
 ---
-## Getting started
+## Morning walk
 
 Some **bold** text, some *emphasis*, `code` and a [link](/about).
 
@@ -167,7 +167,7 @@ let x = 1;
 renders as:
 
 ```html
-<div><h2>Getting started</h2>
+<div><h2>Morning walk</h2>
 <p>Some <strong>bold</strong> text, some <em>emphasis</em>, <code>code</code> and a <a href="/about">link</a>.</p>
 <ul><li>One</li><li>Two</li></ul>
 <blockquote><p>A quote.</p></blockquote>
