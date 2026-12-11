@@ -192,8 +192,9 @@ describe('dev server hot updates', () => {
 			await edit(file, '---\ntitle: Fixed\n---\n## Fixed heading\n');
 			expect(await page(server)).toEqual({ html: expect.stringContaining('<h2>Fixed heading</h2>'), title: 'Fixed' });
 
-			// 3. A post outside the root is watched only because its metadata module asked for it.
-			const read = async () => ((await server.ssrLoadModule(`/@fs${outside}?metadata`)) as { metadata: { title: string } }).metadata.title;
+			// 3. A post outside the root is watched only because its metadata module asked for it. Its /@fs/ URL needs a
+			// "/" before a Windows drive letter.
+			const read = async () => ((await server.ssrLoadModule(`/@fs${outside.startsWith('/') ? '' : '/'}${outside}?metadata`)) as { metadata: { title: string } }).metadata.title;
 			expect(await read()).toBe('Outside');
 			await edit(outside, '---\ntitle: Outside, edited\n---\nA note.\n');
 			expect(await read()).toBe('Outside, edited');
