@@ -106,6 +106,13 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'indented marker in a paragraph', source: 'a\n  - b', line: 1, column: 3, at: '- b' },
 	{ name: 'indented rule in a list', source: 'intro\n- a\n  ---', line: 2, column: 3, at: '---' },
 	{ name: 'parenthesis ordered marker', source: '1) a', line: 0, column: 1, at: '1)' },
+	{ name: 'spaces then a tab at a block start', source: 'intro\n\n \tcode', line: 2, column: 1, at: ' \tcode' },
+	{ name: 'heading inside a list item', source: 'intro\n- # h', line: 1, column: 3, at: '# h' },
+	{ name: 'quote inside a list item', source: 'intro\n- > q', line: 1, column: 3, at: '> q' },
+	{ name: 'empty nested item', source: 'intro\n- -', line: 1, column: 3, at: '-' },
+	{ name: 'nested item on the same line', source: 'intro\n- - - item', line: 1, column: 3, at: '- - item' },
+	{ name: 'heading inside an ordered item', source: 'intro\n1. # h', line: 1, column: 4, at: '# h' },
+	{ name: 'four-space marker in a paragraph', source: 'a\n    - b', line: 1, column: 5, at: '- b' },
 	{ name: 'parent segment in a package subpath', source: script("import a from 'pkg/../../x.js';"), line: 1, column: 15, at: "'pkg/" }
 ];
 

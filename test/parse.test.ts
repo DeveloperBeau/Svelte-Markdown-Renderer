@@ -155,7 +155,7 @@ describe('parseMarkdown: blocks', () => {
 
 	it('rejects a nested list', () => {
 		expect(fails('- a\n  - b')).toEqual([2, 3, 'Expected a flat list: nested lists are not supported.']);
-		expect(fails('1. a\n\t2. b')).toEqual([2, 1, 'Expected a list marker at the start of the line: a tab is not indentation.']);
+		expect(fails('1. a\n\t2. b')).toEqual([2, 1, 'Expected no tab at the start of a block: tabs are not indentation.']);
 		expect(at('- a\n \t- b')).toEqual([2, 1]);
 		expect(at('- a\n   1. b')).toEqual([2, 4]);
 	});
@@ -983,7 +983,7 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 		for (const body of ['- - -', '_ _ _', '-\t-\t-', '* * *', '*  *  *  *', '- --', '__ _\t']) {
 			expect(fails(body), JSON.stringify(body)).toEqual([1, 1, message]);
 		}
-		expect(blocks('- - x')).toEqual([{ kind: 'list', ordered: false, items: [[t('- x')]], line: 1, column: 1 }]);
+		expect(fails('- - x')).toEqual([1, 3, 'Expected text after the list marker, not another block marker.']);
 		expect(blocks('- -_')).toEqual([{ kind: 'list', ordered: false, items: [[t('-_')]], line: 1, column: 1 }]);
 	});
 
@@ -1016,7 +1016,7 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 		expect(fails('a\n  - b')).toEqual([2, 3, message]);
 		expect(fails('- a\n  ---')).toEqual([2, 3, message]);
 		expect(fails('a\n  ===')).toEqual([2, 3, message]);
-		expect(fails('a\n\t<Note />')).toEqual([2, 2, message]);
+		expect(fails('a\n\t<Note />')).toEqual([2, 1, 'Expected no tab at the start of a block: tabs are not indentation.']);
 		expect(fails('<Note>\n  - a\n</Note>')).toEqual([2, 1, 'Expected inline content: component children can not hold block syntax.']);
 		expect(blocks('  text\n  more')).toEqual([p(1, 1, t('  text\n  more'))]);
 	});
@@ -1035,7 +1035,7 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 	it('names the problem with an indented line inside a list', () => {
 		expect(fails('- a\n  - b\tc')).toEqual([2, 3, 'Expected a flat list: nested lists are not supported.']);
 		expect(fails('- a\n  ## h')).toEqual([2, 3, 'Expected no indentation before a block marker.']);
-		expect(fails('a\n\t- b')).toEqual([2, 2, 'Expected no indentation before a block marker.']);
+		expect(fails('a\n\t- b')).toEqual([2, 1, 'Expected no tab at the start of a block: tabs are not indentation.']);
 	});
 
 	it('only reads a whole line of dashes, colons and pipes as a delimiter row', () => {
@@ -1045,6 +1045,44 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 	it('only starts a script or style at the start of a line', () => {
 		expect(at('x <script>')).toEqual([1, 3]);
 		expect(at('x <style>')).toEqual([1, 3]);
+	});
+
+	it('rejects a tab anywhere in the indentation at a block start', () => {
+		const tab = 'Expected no tab at the start of a block: tabs are not indentation.';
+		expect(fails('x\n\n \tcode')).toEqual([3, 1, tab]);
+		expect(fails('x\n\n  \tcode')).toEqual([3, 1, tab]);
+		expect(fails('- a\n \t- b')).toEqual([2, 1, tab]);
+		expect(fails('a\n  \t## h')).toEqual([2, 1, tab]);
+		expect(blocks('a\n \tb')).toEqual([p(1, 1, t('a\n \tb'))]);
+	});
+
+	it('rejects a block marker at the start of a list item', () => {
+		const message = 'Expected text after the list marker, not another block marker.';
+		expect(fails('- # h')).toEqual([1, 3, message]);
+		expect(fails('- > q')).toEqual([1, 3, message]);
+		expect(fails('- -')).toEqual([1, 3, message]);
+		expect(fails('- - - item')).toEqual([1, 3, message]);
+		expect(fails('1. # h')).toEqual([1, 4, message]);
+		expect(fails('- 1)')).toEqual([1, 3, message]);
+		expect(fails('- +')).toEqual([1, 3, message]);
+		expect(fails('- 2.')).toEqual([1, 3, message]);
+		expect(fails('- ***')).toEqual([1, 3, message]);
+		expect(fails('- ---')).toEqual([1, 1, 'Expected exactly "---" for a horizontal rule.']);
+		expect(fails('- <Note />')).toEqual([1, 3, message]);
+		expect(fails('-  ## h')).toEqual([1, 4, 'Expected no indentation before a block marker.']);
+		expect(fails('- \tx')).toEqual([1, 3, 'Expected no tab at the start of a block: tabs are not indentation.']);
+		expect(fails('-     code')).toEqual([1, 3, 'Expected no indented code: use a ``` fence.']);
+		expect(blocks('- -1 degrees\n- #hashtag\n- 1.5 litres\n- | x')).toEqual([
+			{ kind: 'list', ordered: false, items: [[t('-1 degrees')], [t('#hashtag')], [t('1.5 litres')], [t('| x')]], line: 1, column: 1 }
+		]);
+	});
+
+	it('names four-space indentation in a continuation', () => {
+		const message = 'Expected no block marker after four or more spaces: an indented block inside a paragraph or list item is not supported.';
+		expect(fails('a\n    - b')).toEqual([2, 5, message]);
+		expect(fails('a\n    # x')).toEqual([2, 5, message]);
+		expect(fails('- a\n     - b')).toEqual([2, 6, message]);
+		expect(blocks('a\n    b')).toEqual([p(1, 1, t('a\n    b'))]);
 	});
 
 	it('reads "- |" as a list item', () => {

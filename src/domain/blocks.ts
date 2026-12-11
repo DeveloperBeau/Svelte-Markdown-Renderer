@@ -13,6 +13,20 @@ type Level = 1 | 2 | 3 | 4 | 5 | 6;
 
 const LANG = /^[\w+#.-]+$/;
 const INDENTED = /^ {4}/;
+const LEADING = /^[ \t]*/;
+/** A list marker with nothing after it, which standard Markdown reads as an empty nested item. */
+const BARE_MARKER = /^(?:[-+*]|\d{1,9}[.)])$/;
+const TAB_MESSAGE = 'Expected no tab at the start of a block: tabs are not indentation.';
+
+/** The checks for the start of a block: no indented code, no tab in the indentation, no indented block marker. */
+function blockStartIndent(ctx: Context, line: Line): void {
+	if (INDENTED.test(line.text)) fail(ctx, line, 'Expected no indented code: use a ``` fence.');
+	if ((LEADING.exec(line.text) as RegExpExecArray)[0].includes('\t')) fail(ctx, line, TAB_MESSAGE);
+	const indent = indentedBlock(line.text);
+	if (indent !== -1) {
+		fail(ctx, { line: line.line, column: line.column + indent }, 'Expected no indentation before a block marker.');
+	}
+}
 
 /** Collects the lines that continue a paragraph or list item, starting at `from`; returns the index after them. */
 function continuation(ctx: Context, lines: Line[], from: number, inList: boolean): number {
@@ -26,12 +40,12 @@ function continuation(ctx: Context, lines: Line[], from: number, inList: boolean
 		if (lineKind(line.text) !== null) break;
 		const indent = indentedBlock(line.text);
 		if (indent !== -1) {
-			const marker = LIST.test(line.text.slice(indent));
-			if (inList && marker && line.text.slice(0, indent).includes('\t')) {
-				fail(ctx, line, 'Expected a list marker at the start of the line: a tab is not indentation.');
-			}
+			if (line.text.slice(0, indent).includes('\t')) fail(ctx, line, TAB_MESSAGE);
 			const pos = { line: line.line, column: line.column + indent };
-			if (inList && marker) fail(ctx, pos, 'Expected a flat list: nested lists are not supported.');
+			if (indent >= 4) {
+				fail(ctx, pos, 'Expected no block marker after four or more spaces: an indented block inside a paragraph or list item is not supported.');
+			}
+			if (inList && LIST.test(line.text.slice(indent))) fail(ctx, pos, 'Expected a flat list: nested lists are not supported.');
 			fail(ctx, pos, 'Expected no indentation before a block marker.');
 		}
 		ctx.step();
@@ -133,6 +147,12 @@ function list(ctx: Context, lines: Line[], index: number): [Block, number] {
 		}
 		const content = line.text.slice(marker[0].length);
 		if (BLANK.test(content)) fail(ctx, line, 'Expected text after the list marker.');
+		const contentLine = { text: content, line: line.line, column: line.column + marker[0].length };
+		blockStartIndent(ctx, contentLine);
+		const inner = lineKind(content);
+		if ((inner !== null && inner !== 'table') || BARE_MARKER.test(content)) {
+			fail(ctx, contentLine, 'Expected text after the list marker, not another block marker.');
+		}
 		ctx.step();
 		const end = continuation(ctx, lines, i + 1, true);
 		const itemLines = [{ text: content, line: line.line, column: line.column + marker[0].length }, ...lines.slice(i + 1, end)];
@@ -178,12 +198,7 @@ export function scanBlocks(ctx: Context, lines: Line[], inQuote: boolean): Block
 			i++;
 			continue;
 		}
-		if (INDENTED.test(line.text)) fail(ctx, line, 'Expected no indented code: use a ``` fence.');
-		if (line.text.startsWith('\t')) fail(ctx, line, 'Expected no tab at the start of a block: tabs are not indentation.');
-		const indent = indentedBlock(line.text);
-		if (indent !== -1) {
-			fail(ctx, { line: line.line, column: line.column + indent }, 'Expected no indentation before a block marker.');
-		}
+		blockStartIndent(ctx, line);
 		const kind = lineKind(line.text);
 		if (inQuote && kind !== null) fail(ctx, line, 'Expected only paragraphs inside a block quote.');
 		let block: Block | null = null;

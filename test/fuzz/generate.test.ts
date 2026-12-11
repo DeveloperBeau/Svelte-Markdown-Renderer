@@ -97,6 +97,13 @@ const NAMES = [
 	'indented marker in a paragraph',
 	'indented rule in a list',
 	'parenthesis ordered marker',
+	'spaces then a tab at a block start',
+	'heading inside a list item',
+	'quote inside a list item',
+	'empty nested item',
+	'nested item on the same line',
+	'heading inside an ordered item',
+	'four-space marker in a paragraph',
 	'parent segment in a package subpath'
 ];
 
