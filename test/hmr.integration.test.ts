@@ -28,12 +28,15 @@ type Update = { environment: string; ids: (string | null)[] };
  */
 function probe() {
 	const updates: Update[] = [];
+	/** Every hot update any environment saw, for the timeout message. */
+	const heard: string[] = [];
 	let target = '';
 	let seen = new Set<string>();
 	let done: () => void = () => {};
 	const plugin: Plugin = {
 		name: 'probe',
 		hotUpdate({ file, modules }) {
+			heard.push(`${this.environment.name} ${file}`);
 			if (file !== target) return;
 			updates.push({ environment: this.environment.name, ids: modules.map((mod: EnvironmentModuleNode) => mod.id) });
 			seen.add(this.environment.name);
@@ -45,7 +48,10 @@ function probe() {
 		seen = new Set();
 		updates.length = 0;
 		return new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error(`No hot update for ${file} within 5 s.`)), TIMEOUT);
+			const timer = setTimeout(() => {
+				const seenText = heard.length === 0 ? 'none' : heard.join(', ');
+				reject(new Error(`No hot update for ${file} within 5 s. Hot updates seen: ${seenText}.`));
+			}, TIMEOUT);
 			done = () => {
 				clearTimeout(timer);
 				resolve();
@@ -76,6 +82,29 @@ async function workspace(): Promise<{ root: string; outside: string }> {
 	const outside = join(dir, 'content', 'note.md');
 	await writeFile(outside, '---\ntitle: Outside\n---\nA note.\n');
 	return { root, outside };
+}
+
+/**
+ * Resolves once the dev server's file watcher reports events: it waits for the watcher's "ready" (its first scan
+ * of the root is done) and then for the "add" of a scratch file written into `dir`. Until then an edit can land
+ * before the watcher sees the file, and its change event never comes.
+ */
+async function watcherLive(server: ViteDevServer, dir: string): Promise<void> {
+	const watcher = server.watcher as ViteDevServer['watcher'] & { _readyEmitted?: boolean };
+	if (watcher._readyEmitted !== true) await new Promise<void>((resolve) => watcher.once('ready', () => resolve()));
+	const scratch = join(dir, `watch-probe-${Date.now()}.txt`);
+	const added = new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error(`The watcher never reported ${scratch}.`)), TIMEOUT);
+		const onAdd = (path: string) => {
+			if (slash(path) !== scratch) return;
+			clearTimeout(timer);
+			watcher.off('add', onAdd);
+			resolve();
+		};
+		watcher.on('add', onAdd);
+	});
+	await writeFile(scratch, 'x');
+	await added;
 }
 
 /** The page rendered with the server's own copy of svelte/server, and its metadata title. */
@@ -113,6 +142,7 @@ describe('dev server hot updates', () => {
 			expect(pageModule?.transformResult).not.toBeNull();
 			// The watched file is recorded as an import of the metadata module, so a change reaches its importers.
 			expect([...(metadataModule?.importedModules ?? [])].map((mod) => mod.file)).toContain(file);
+			await watcherLive(server, join(root, 'src'));
 
 			// 1. An edit to the body and title invalidates both modules, and the client update holds the metadata.
 			let updated = next(file);
