@@ -4,7 +4,7 @@
 
 import type { Block, Inline, Pos, PropValue } from '../entities/tree.js';
 import { parseInline } from './inline.js';
-import { lineKind, SETEXT } from './lineKinds.js';
+import { indentedBlock, lineKind, SETEXT } from './lineKinds.js';
 import { BLANK, endOfLine, fail, noTrailingSpaces, posAt, scanTo, SPACE, type Context, type Line } from './source.js';
 
 const COMPONENT = /^[A-Z][A-Za-z0-9_]*$/;
@@ -44,7 +44,7 @@ function componentChildren(ctx: Context, from: number, to: number): Inline[] {
 		if (BLANK.test(line.text)) {
 			fail(ctx, line, 'Expected inline content: component children can not hold blank lines.');
 		}
-		if (line.column === 1 && (lineKind(line.text) !== null || SETEXT.test(line.text))) {
+		if (line.column === 1 && (lineKind(line.text) !== null || SETEXT.test(line.text) || indentedBlock(line.text) !== -1)) {
 			fail(ctx, line, 'Expected inline content: component children can not hold block syntax.');
 		}
 	}

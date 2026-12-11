@@ -118,7 +118,7 @@ function allowedSpecifier(from: string): boolean {
 }
 
 /** Walks the AST with an explicit stack, so a deeply nested program can not overflow the call stack. */
-function findDynamicImport(root: unknown): Node | null {
+export function findDynamicImport(root: unknown): Node | null {
 	const stack = [root];
 	while (stack.length > 0) {
 		const value = stack.pop();

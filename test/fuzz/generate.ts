@@ -43,7 +43,7 @@ const plain = (value: string): Piece => ({ src: value, nodes: [text(value)] });
 
 /** Words that look like code or markup but are plain text. None starts a block or touches a delimiter. */
 const WORDS = ['alpha', 'Beta', 'x1', 'café', '☃', '{x}', '}', '&copy;', '1 < 2', 'a_b', 'a|b', '#tag', 'tab\there', '!'];
-const ESCAPES: readonly Piece[] = ['*', '_', '`', '[', ']', '\\', '<'].map((c) => ({ src: '\\' + c, nodes: [text(c)] }));
+const ESCAPES: readonly Piece[] = ['*', '_', '`', '[', ']', '\\', '<', '#'].map((c) => ({ src: '\\' + c, nodes: [text(c)] }));
 const CODES: readonly [string, string][] = [
 	['`x`', 'x'],
 	['`` a`b ``', ' a`b '],
@@ -189,7 +189,8 @@ const MAKERS: Record<Kind, (next: Random, locals: readonly string[]) => Chunk> =
 	},
 	list(next) {
 		const ordered = oneIn(next, 2);
-		const items = some(next, 1, 3, () => inline(next, between(next, 1, 2)));
+		const count = ordered && oneIn(next, 4) ? between(next, 10, 11) : between(next, 1, 3);
+		const items = Array.from({ length: count }, () => inline(next, between(next, 1, 2)));
 		const src = items.map((entry, k) => (ordered ? `${k + 1}. ` : '- ') + entry.src).join('\n');
 		return { src, block: { kind: 'list', ordered, items: items.map((entry) => entry.nodes) } };
 	},

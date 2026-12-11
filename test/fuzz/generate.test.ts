@@ -83,6 +83,20 @@ const NAMES = [
 	'trailing spaces after a style',
 	'trailing spaces on a fence',
 	'tab before a list marker',
+	'spaced thematic break',
+	'underscore thematic break with spaces',
+	'tabbed thematic break',
+	'star thematic break with spaces',
+	'indented continuation after a blank line in a list',
+	'indented marker after a blank line in a list',
+	'tabbed marker after a blank line in a list',
+	'unmatched ( before a space in a URL',
+	'tab at a block start',
+	'indented list marker',
+	'indented heading',
+	'indented marker in a paragraph',
+	'indented rule in a list',
+	'parenthesis ordered marker',
 	'parent segment in a package subpath'
 ];
 
@@ -176,7 +190,7 @@ describe('validDocument', () => {
 						],
 						[
 							"quote",
-							"! ` &copy; #tag #tag"
+							"! [ &copy; #tag #tag"
 						]
 					]
 				],
@@ -184,7 +198,7 @@ describe('validDocument', () => {
 					[
 						[
 							"paragraph",
-							"} Beta ` 1 < 2 a_b {x} tab here Beta *"
+							"} Beta [ 1 < 2 a_b {x} tab here Beta *"
 						],
 						[
 							"quote",
@@ -216,11 +230,11 @@ describe('validDocument', () => {
 					[
 						[
 							"quote",
-							"<div> *a* {y} \\ } a_b a|b &copy; tab here <div> *a* {y} \\ ☃ logo *b* a|b {x} ] a|b ! tab here ☃ a`b 1 < 2 1 < 2 &copy; alpha {x} alpha ☃ <div> *a* {y} \\ x1 alpha x1 1 < 2 #tag * 1 < 2"
+							"<div> *a* {y} \\ } a_b a|b &copy; tab here <div> *a* {y} \\ ☃ logo *b* a|b {x} \\ a|b ! tab here ☃ a`b 1 < 2 1 < 2 &copy; alpha {x} alpha ☃ <div> *a* {y} \\ x1 alpha x1 1 < 2 #tag _ 1 < 2"
 						],
 						[
 							"component",
-							"Beta * a|b x a`b Beta"
+							"Beta _ a|b x a`b Beta"
 						],
 						[
 							"heading",
@@ -241,11 +255,11 @@ describe('validDocument sources', () => {
 		});
 		expect(sources).toEqual([
 			"\uFEFF>[a|b *} {x} café* x1](mailto:a@b.c)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-			"\uFEFF<style>\n\tp { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](f(a(b)))\n> \\`\n>\n>[&copy; #tag #tag](/p?q=1#h)",
-			"[} **Beta \\` **1 < 2** a_b** {x}](f(a(b)))\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](x\\*y) a|b tab\there*\r\n> **} a_b *#tag ![](https://en.wikipedia.org/wiki/A_(b)) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
+			"\uFEFF<style>\n\tp { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](f(a(b)))\n> \\[\n>\n>[&copy; #tag #tag](/p?q=1#h)",
+			"[} **Beta \\[ **1 < 2** a_b** {x}](f(a(b)))\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](x\\*y) a|b tab\there*\r\n> **} a_b *#tag ![](https://en.wikipedia.org/wiki/A_(b)) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
 			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](x\\*y)\r\n\r\n---",
 			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](mailto:a@b.c) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x\\*y) a_b* #tag](x\\*y)",
-			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](mailto:a@b.c) ![logo *b*](./rel)\n>\n> [a|b {x} \\] a|b](x\\*y) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\* 1 < 2](x\\*y)\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\* *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
+			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](mailto:a@b.c) ![logo *b*](./rel)\n>\n> [a|b {x} \\\\ a|b](x\\*y) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\_ 1 < 2](x\\*y)\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\_ *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
 		]);
 	});
 
@@ -298,6 +312,14 @@ describe('validDocument sources', () => {
 		);
 		expect(code.some((value) => value !== '' && value.split('\n').includes(''))).toBe(true);
 		expect(code.some((value) => value.includes('\n'))).toBe(true);
+	});
+
+	it('makes ordered lists of ten or more items and escapes a hash', () => {
+		const lists = documents().flatMap((doc) => doc.model.blocks.flatMap((block) => (block.kind === 'list' ? [block] : [])));
+		expect(lists.some((list) => list.ordered && list.items.length >= 10)).toBe(true);
+		expect(lists.some((list) => list.ordered && list.items.length === 11)).toBe(true);
+		expect(lists.every((list) => list.items.length <= 3 || list.ordered)).toBe(true);
+		expect(documents().some((doc) => doc.source.includes('\\#'))).toBe(true);
 	});
 
 	it('follows a list with every other kind of block', () => {
@@ -372,7 +394,10 @@ describe('withInjection', () => {
 	it('lists injections with positions inside their source', () => {
 		expect(INJECTIONS.filter((entry) => entry.at === '').map((entry) => entry.name)).toEqual([
 			'blank line in component children',
-			'blank line inside a list'
+			'blank line inside a list',
+			'indented continuation after a blank line in a list',
+			'indented marker after a blank line in a list',
+			'tabbed marker after a blank line in a list'
 		]);
 		for (const entry of INJECTIONS) {
 			const row = entry.source.split('\n')[entry.line] as string;

@@ -10,7 +10,7 @@ const AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]*:/y;
 const UPPER = /[A-Z]/;
 const LETTER = /[A-Za-z]/;
 const VISIBLE = /\S/;
-const ESCAPABLE = new Set(['*', '_', '`', '[', ']', '\\', '<']);
+const ESCAPABLE = new Set(['*', '_', '`', '[', ']', '\\', '<', '#']);
 
 type Frame = { kind: 'strong' | 'em' | 'link'; offset: number; children: Inline[] };
 
@@ -97,7 +97,10 @@ export function parseInline(ctx: Context, lines: Line[]): Inline[] {
 			ctx.step();
 			const ch = src.charAt(k);
 			if (ch === '') failAt(opens.at(-1) as number, 'Expected a closing ")" for this "(".');
-			if (SPACE.test(ch)) failAt(k, 'Expected no whitespace inside a URL.');
+			if (SPACE.test(ch)) {
+				if (!src.includes(')', k)) failAt(opens.at(-1) as number, 'Expected a closing ")" for this "(".');
+				failAt(k, 'Expected no whitespace inside a URL.');
+			}
 			if (ch === '(') opens.push(k);
 			if (ch === ')') opens.pop();
 			if (opens.length === 0) break;

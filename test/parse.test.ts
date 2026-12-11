@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { Block, Inline, MarkdownDocument } from '../src/entities/tree.js';
 import { parseMarkdown } from '../src/domain/parse.js';
-import { parseScript } from '../src/domain/script.js';
+import { findDynamicImport, parseScript } from '../src/domain/script.js';
 
 const t = (value: string): Inline => ({ kind: 'text', value });
 const strong = (...children: Inline[]): Inline => ({ kind: 'strong', children });
@@ -342,11 +342,7 @@ describe('parseMarkdown: whitespace', () => {
 	});
 
 	it('keeps tabs as literal text, never indentation', () => {
-		expect(blocks('\tlead\ttab\t\n\n\t- not a list\n\n\t## h')).toEqual([
-			p(1, 1, t('\tlead\ttab\t')),
-			p(3, 1, t('\t- not a list')),
-			p(5, 1, t('\t## h'))
-		]);
+		expect(blocks('lead\ttab\t\n\ttabbed - not a list\n\t#tag')).toEqual([p(1, 1, t('lead\ttab\t\n\ttabbed - not a list\n\t#tag'))]);
 		expect(blocks('   three spaces')).toEqual([p(1, 1, t('   three spaces'))]);
 	});
 
@@ -457,7 +453,8 @@ describe('parseMarkdown: inline', () => {
 		expect(fails('[a](b')).toEqual([1, 4, 'Expected a closing ")" for this "(".']);
 		expect(at('![a](b')).toEqual([1, 5]);
 		expect(at('[a](b\nc)')).toEqual([1, 6]);
-		expect(fails('[a](b\t')).toEqual([1, 6, 'Expected no whitespace inside a URL.']);
+		expect(fails('[a](b\t')).toEqual([1, 4, 'Expected a closing ")" for this "(".']);
+		expect(fails('[a](b\tc)')).toEqual([1, 6, 'Expected no whitespace inside a URL.']);
 	});
 
 	it('rejects a reference link', () => {
@@ -836,8 +833,8 @@ describe('parseMarkdown: edge cases', () => {
 		expect(blocks('```ts\t\nx\n```')).toEqual([{ kind: 'codeBlock', lang: 'ts', value: 'x', line: 1, column: 1 }]);
 	});
 
-	it('keeps an indented marker inside a paragraph as text', () => {
-		expect(blocks('a\n  - b')).toEqual([p(1, 1, t('a\n  - b'))]);
+	it('rejects an indented marker inside a paragraph', () => {
+		expect(fails('a\n  - b')).toEqual([2, 3, 'Expected no indentation before a block marker.']);
 	});
 
 	it('only rejects a marker that starts an indented list line', () => {
@@ -931,7 +928,7 @@ describe('parseMarkdown: what the author wrote is kept or rejected', () => {
 		expect(at('a\n\n     b')).toEqual([3, 1]);
 		expect(at('>     q')).toEqual([1, 3]);
 		expect(blocks('a\n    b')).toEqual([p(1, 1, t('a\n    b'))]);
-		expect(blocks('\t\tb')).toEqual([p(1, 1, t('\t\tb'))]);
+		expect(fails('\t\tb')).toEqual([1, 1, 'Expected no tab at the start of a block: tabs are not indentation.']);
 	});
 
 	it('rejects block syntax inside component children', () => {
@@ -977,6 +974,66 @@ describe('parseMarkdown: what the author wrote is kept or rejected', () => {
 		}
 		expect(doc('# one\n###### six', { min: 1, max: 6 }).blocks.map((b) => (b as { level: number }).level)).toEqual([1, 6]);
 		expect(doc('### three', { min: 3, max: 3 }).blocks).toHaveLength(1);
+	});
+});
+
+describe('parseMarkdown: standard Markdown shapes that would read differently', () => {
+	it('rejects spaced and tabbed thematic breaks', () => {
+		const message = 'Expected exactly "---" for a horizontal rule.';
+		for (const body of ['- - -', '_ _ _', '-\t-\t-', '* * *', '*  *  *  *', '- --', '__ _\t']) {
+			expect(fails(body), JSON.stringify(body)).toEqual([1, 1, message]);
+		}
+		expect(blocks('- - x')).toEqual([{ kind: 'list', ordered: false, items: [[t('- x')]], line: 1, column: 1 }]);
+		expect(blocks('- -_')).toEqual([{ kind: 'list', ordered: false, items: [[t('-_')]], line: 1, column: 1 }]);
+	});
+
+	it('rejects an indented line after a blank line in a list', () => {
+		const message = 'Expected no blank line inside a list: it would split the list in two.';
+		expect(fails('- a\n\n  b')).toEqual([2, 1, message]);
+		expect(fails('- a\n\n  - b')).toEqual([2, 1, message]);
+		expect(fails('1. a\n\n\t- b')).toEqual([2, 1, message]);
+		expect(blocks('- a\n\nb')).toHaveLength(2);
+	});
+
+	it('rejects an unmatched "(" before a space in a URL', () => {
+		expect(fails('[a](b(c) more')).toEqual([1, 4, 'Expected a closing ")" for this "(".']);
+		expect(fails('[a](b(c d')).toEqual([1, 6, 'Expected a closing ")" for this "(".']);
+		expect(blocks('[a](b)c)')).toEqual([p(1, 1, link('b', 1, 1, t('a')), t('c)'))]);
+	});
+
+	it('rejects a tab at the start of a block', () => {
+		const message = 'Expected no tab at the start of a block: tabs are not indentation.';
+		expect(fails('\tcode')).toEqual([1, 1, message]);
+		expect(fails('a\n\n\t## h')).toEqual([3, 1, message]);
+		expect(at('>\tq')).toEqual([1, 2]);
+	});
+
+	it('rejects block markers indented by one to three spaces', () => {
+		const message = 'Expected no indentation before a block marker.';
+		expect(fails('  - a')).toEqual([1, 3, message]);
+		expect(fails(' ## h')).toEqual([1, 2, message]);
+		expect(fails('   > q')).toEqual([1, 4, message]);
+		expect(fails('a\n  - b')).toEqual([2, 3, message]);
+		expect(fails('- a\n  ---')).toEqual([2, 3, message]);
+		expect(fails('a\n  ===')).toEqual([2, 3, message]);
+		expect(fails('a\n\t<Note />')).toEqual([2, 2, message]);
+		expect(fails('<Note>\n  - a\n</Note>')).toEqual([2, 1, 'Expected inline content: component children can not hold block syntax.']);
+		expect(blocks('  text\n  more')).toEqual([p(1, 1, t('  text\n  more'))]);
+	});
+
+	it('rejects a parenthesis ordered marker', () => {
+		expect(fails('1) a')).toEqual([1, 1, 'Expected "- " or "1. " to start a list item.']);
+		expect(blocks('1)a')).toEqual([p(1, 1, t('1)a'))]);
+	});
+
+	it('escapes a hash', () => {
+		expect(blocks('## a \\#')).toEqual([{ kind: 'heading', level: 2, children: [t('a #')], line: 1, column: 1 }]);
+		expect(blocks('\\## not a heading')).toEqual([p(1, 1, t('## not a heading'))]);
+	});
+
+	it('reads "- |" as a list item', () => {
+		expect(blocks('- |')).toEqual([{ kind: 'list', ordered: false, items: [[t('|')]], line: 1, column: 1 }]);
+		expect(at('-|-')).toEqual([1, 1]);
 	});
 });
 
@@ -1036,6 +1093,14 @@ describe('parseScript', () => {
 		const nest = (depth: number) => `<script>import a from 'b';\n${'['.repeat(depth)}${']'.repeat(depth)};</script>`;
 		expect(failure(() => run(nest(600))).message).toBe('Expected only import declarations in <script>.');
 		expect(failure(() => run(nest(5000))).message).toMatch(/^Expected valid JavaScript: /);
+	});
+
+	it('walks a very deep AST without the call stack', () => {
+		const found = { type: 'ImportExpression', start: 7 };
+		let root: unknown = { type: 'Leaf', start: 0, child: found };
+		for (let k = 0; k < 200_000; k++) root = { type: 'Wrap', start: 0, inner: [root] };
+		expect(findDynamicImport(root)).toBe(found);
+		expect(findDynamicImport({ type: 'Program', start: 0, body: [{ type: 'X', start: 1, loc: null }, 'text', 3] })).toBeNull();
 	});
 
 	it('takes parts read by the caller', () => {
