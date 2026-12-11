@@ -137,6 +137,20 @@ describe('safeJson rejects', () => {
 		throws(proxy, /could not be cloned/);
 		expect(Object.values(reads).every((n) => n <= 1)).toBe(true);
 	});
+	it('reports a nested problem once, with its own message', () => {
+		throws({ a: { b: undefined } }, /^Expected JSON data at "a\.b", but found undefined, which does not survive a JSON round trip\.$/);
+	});
+	it('a Proxy whose get trap throws, naming the path', () => {
+		const boom = new Proxy({ x: 1 }, { get: () => { throw new Error('boom'); } });
+		throws({ a: [boom] }, /"a\[0\]\.x"/);
+		throws({ a: [new Proxy({ x: 1 }, { get: (t, k) => { if (k === 'x') throw new Error('boom x'); return undefined; } })] }, /"a\[0\]\.x" to be readable, but reading it threw: boom x/);
+		throws({ a: new Proxy([1], { get: (t, k) => { if (k === '0') throw 'plain string'; return Reflect.get(t, k); } }) }, /"a\[0\]" to be readable.*plain string/);
+	});
+	it('a Proxy whose other traps throw, naming the path', () => {
+		const keys = new Proxy({}, { ownKeys: () => { throw new Error('no keys'); } });
+		throws({ k: keys }, /"k" to be inspectable, but inspecting it threw: no keys/);
+		throws(new Proxy({}, { getPrototypeOf: () => { throw new Error('no proto'); } }), /the top level to be inspectable.*no proto/);
+	});
 	it('a nested Proxy, in an object or an array', () => {
 		throws({ a: { b: new Proxy({ c: 1 }, {}) } }, /copying it failed/);
 		throws([1, new Proxy([2], {})], /copying it failed/);

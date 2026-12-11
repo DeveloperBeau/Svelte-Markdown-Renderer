@@ -14,8 +14,30 @@ function describePath(path: string): string {
 	return path === '' ? 'the top level' : `"${path}"`;
 }
 
+function causeText(cause: unknown): string {
+	return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Reads one property, turning anything it throws (a Proxy trap, say) into an error that names the path. */
+function readChild(parent: object, key: string, file: string, path: string): unknown {
+	try {
+		return (parent as Record<string, unknown>)[key];
+	} catch (cause) {
+		return fail(file, `Expected ${describePath(path)} to be readable, but reading it threw: ${causeText(cause)}`);
+	}
+}
+
 /** Walks `value`, throwing at the first thing that would not survive a JSON round trip unchanged. */
 function checkData(value: unknown, file: string, ancestors: Set<object>, path: string): void {
+	try {
+		checkNode(value, file, ancestors, path);
+	} catch (cause) {
+		if (cause instanceof MarkdownError) throw cause;
+		fail(file, `Expected ${describePath(path)} to be inspectable, but inspecting it threw: ${causeText(cause)}`);
+	}
+}
+
+function checkNode(value: unknown, file: string, ancestors: Set<object>, path: string): void {
 	const where = describePath(path);
 	if (typeof value === 'string' || typeof value === 'boolean') return;
 	if (typeof value === 'number') {
@@ -51,12 +73,12 @@ function checkData(value: unknown, file: string, ancestors: Set<object>, path: s
 	ancestors.add(value);
 	if (isArray) {
 		if (keys.length !== value.length) fail(file, `Expected a dense array at ${where}, but it has holes or extra properties.`);
-		for (let i = 0; i < value.length; i++) checkData(value[i], file, ancestors, `${path}[${i}]`);
+		for (let i = 0; i < value.length; i++) checkData(readChild(value, String(i), file, `${path}[${i}]`), file, ancestors, `${path}[${i}]`);
 	} else {
 		for (const key of keys) {
 			const childPath = path === '' ? key : `${path}.${key}`;
 			if (FORBIDDEN_KEYS.includes(key)) fail(file, `Expected a key other than "${key}" at ${where}, which is reserved.`);
-			checkData((value as Record<string, unknown>)[key], file, ancestors, childPath);
+			checkData(readChild(value, key, file, childPath), file, ancestors, childPath);
 		}
 	}
 	ancestors.delete(value);
@@ -71,7 +93,7 @@ export function safeJson(value: unknown, file: string): string {
 	try {
 		snapshot = structuredClone(value);
 	} catch (cause) {
-		fail(file, `Expected data that can be copied once, but copying it failed: ${(cause as Error).message}`);
+		fail(file, `Expected data that can be copied once, but copying it failed: ${causeText(cause)}`);
 	}
 	const json = JSON.stringify(snapshot);
 	return json.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
