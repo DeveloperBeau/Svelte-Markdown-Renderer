@@ -22,7 +22,14 @@ const COMPOSITION = ['src/index.ts', 'src/compiler.ts', 'src/frontmatter.ts'];
 const VITE_FILE = 'src/infrastructure/vitePlugin.ts';
 const SCRIPT_FILE = 'src/domain/script.ts';
 const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
-const IMPORT = /\b(?:import|export)\s+(type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+// A statement is a keyword, a head up to the first quoted specifier, and the specifier.
+const STATEMENT = /\b(?:import|export)\b([^'";]*?)['"]([^'"]+)['"]/g;
+// The head of a side-effect import is blank.
+const BARE_HEAD = /^\s*$/;
+// Stryker disable next-line Regex: the \b only guards an identifier ending in "from" right before the quote, which is not valid syntax.
+const FROM_HEAD = /\bfrom\s*$/;
+// A leading `type` makes the whole statement type-only, unless `type` is a default import name.
+const TYPE_HEAD = /^\s+type\b(?!\s+from\b)/;
 const DYNAMIC = /\bimport\s*\(/g;
 
 export function ringOf(path: string): Ring | undefined {
@@ -41,7 +48,13 @@ function stripComments(source: string): string {
 }
 
 function importsOf(source: string): Import[] {
-	return [...stripComments(source).matchAll(IMPORT)].map((m) => ({ spec: m[2] as string, typeOnly: m[1] !== undefined }));
+	const found: Import[] = [];
+	for (const match of stripComments(source).matchAll(STATEMENT)) {
+		const head = match[1] as string;
+		if (!BARE_HEAD.test(head) && !FROM_HEAD.test(head)) continue;
+		found.push({ spec: match[2] as string, typeOnly: TYPE_HEAD.test(head) });
+	}
+	return found;
 }
 
 function resolve(from: string, spec: string): string {

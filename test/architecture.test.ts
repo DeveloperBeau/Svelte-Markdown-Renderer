@@ -41,7 +41,7 @@ describe('ringOf', () => {
 		expect(ringOf(path)).toBe(ring);
 	});
 
-	it.each(['src/other/z.ts', 'src/domainx/a.ts', 'src/x.ts', 'test/a.ts', 'src/entities.ts'])(
+	it.each(['src/other/z.ts', 'src/domainx/a.ts', 'lib/src/domain/a.ts', 'src/x.ts', 'test/a.ts', 'src/entities.ts'])(
 		'%s has no ring',
 		(path) => {
 			expect(ringOf(path)).toBeUndefined();
@@ -120,10 +120,35 @@ describe('ring check: failures', () => {
 	it('treats a multi-line import as a runtime import', () => {
 		const source = "import {\n\ttype A,\n\tb\n} from\n\t'vite';";
 		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+		const typeFirst = "import {\n\ta,\n\ttype b\n} from 'vite';";
+		expect(rules({ 'src/domain/a.ts': typeFirst })).toEqual(['runtime-import']);
 	});
 
 	it('treats a re-export list as a runtime import', () => {
 		expect(rules({ 'src/domain/a.ts': "export { a } from 'svelte';" })).toEqual(['runtime-import']);
+	});
+
+	it('is not fooled by a comment between from and the specifier', () => {
+		expect(rules({ 'src/domain/a.ts': "import { a } from /* why */ 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('handles unusual whitespace around the statement', () => {
+		expect(rules({ 'src/domain/a.ts': "import'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import  'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import {a} from'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import  type  { a } from 'vite';" })).toEqual([]);
+	});
+
+	it('does not read a quoted string after other code as an import', () => {
+		const source = "export const a = 'vite';\nexport const b = ['svelte'];\nconst c = 'x'; export { c };";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual([]);
+	});
+
+	it('treats a default import named type or typed as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "import type from 'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import type  from 'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import typed from 'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import type from_x from 'vite';" })).toEqual([]);
 	});
 
 	it('reports a frontmatter chain that reaches script.ts', () => {
@@ -247,6 +272,13 @@ describe('ring check: successes', () => {
 			'src/domain/a.ts': "import { readFileSync } from 'node:fs'; export const a = 'b'; export default 1;"
 		});
 		expect(v).toEqual([]);
+	});
+
+	it('only strips a trailing .js when resolving', () => {
+		const v = checkRings({ 'src/entities/a.ts': "import { b } from '../domain.json/b.js';" });
+		expect(v).toEqual([
+			{ file: 'src/entities/a.ts', rule: 'no-ring', detail: 'src/domain.json/b.ts belongs to no ring' }
+		]);
 	});
 
 	it('resolves imports without a .js ending', () => {
