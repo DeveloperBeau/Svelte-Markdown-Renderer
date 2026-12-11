@@ -1066,6 +1066,7 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 		expect(fails('- 1)')).toEqual([1, 3, message]);
 		expect(fails('- +')).toEqual([1, 3, message]);
 		expect(fails('- 2.')).toEqual([1, 3, message]);
+		expect(fails('- 10.')).toEqual([1, 3, message]);
 		expect(fails('- ***')).toEqual([1, 3, message]);
 		expect(fails('- ---')).toEqual([1, 1, 'Expected exactly "---" for a horizontal rule.']);
 		expect(fails('- <Note />')).toEqual([1, 3, message]);

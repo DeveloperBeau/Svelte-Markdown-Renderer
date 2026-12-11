@@ -13,7 +13,7 @@ type Level = 1 | 2 | 3 | 4 | 5 | 6;
 
 const LANG = /^[\w+#.-]+$/;
 const INDENTED = /^ {4}/;
-const LEADING = /^[ \t]*/;
+const TAB_IN_INDENT = /^[ \t]*\t/;
 /** A list marker with nothing after it, which standard Markdown reads as an empty nested item. */
 const BARE_MARKER = /^(?:[-+*]|\d{1,9}[.)])$/;
 const TAB_MESSAGE = 'Expected no tab at the start of a block: tabs are not indentation.';
@@ -21,7 +21,7 @@ const TAB_MESSAGE = 'Expected no tab at the start of a block: tabs are not inden
 /** The checks for the start of a block: no indented code, no tab in the indentation, no indented block marker. */
 function blockStartIndent(ctx: Context, line: Line): void {
 	if (INDENTED.test(line.text)) fail(ctx, line, 'Expected no indented code: use a ``` fence.');
-	if ((LEADING.exec(line.text) as RegExpExecArray)[0].includes('\t')) fail(ctx, line, TAB_MESSAGE);
+	if (TAB_IN_INDENT.test(line.text)) fail(ctx, line, TAB_MESSAGE);
 	const indent = indentedBlock(line.text);
 	if (indent !== -1) {
 		fail(ctx, { line: line.line, column: line.column + indent }, 'Expected no indentation before a block marker.');
