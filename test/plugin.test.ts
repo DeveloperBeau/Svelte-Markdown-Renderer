@@ -6,10 +6,20 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { posix, resolve, sep } from 'node:path';
 import type { Plugin, ResolvedConfig, Rollup } from 'vite';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { MarkdownOptions } from '../src/entities/options.js';
 import { metadataId, rethrow, sameFile, svelteMarkdown, toRollupError } from '../src/infrastructure/vitePlugin.js';
+
+/** Vite's fs.allow check as the plugin sees it: by default every file is allowed, so tests need no server config. */
+const allow = vi.hoisted(() => ({ check: (_config: unknown, _file: string): boolean => true, calls: [] as unknown[][] }));
+vi.mock('vite', async (original) => ({
+	...(await original<object>()),
+	isFileLoadingAllowed: (config: unknown, file: string) => {
+		allow.calls.push([config, file]);
+		return allow.check(config, file);
+	}
+}));
 
 /** The realpath the plugin sees: by default each path is its own real path, so tests need no real files. */
 const real = vi.hoisted(() => ({ native: (file: string): string => file }));
@@ -484,3 +494,104 @@ describe('sameFile', () => {
 		expect(sameFile(`${ROOT}/a.md`.split('/').join(sep), `${ROOT}/a.md`)).toBe(true);
 	});
 });
+
+describe('svelteMarkdown: server.fs.allow on the metadata route', () => {
+	const file = `${ROOT}/src/a.md`;
+	const reset = () => {
+		allow.check = () => true;
+		allow.calls.length = 0;
+		real.native = (path: string) => path;
+	};
+	beforeEach(reset);
+
+	it('refuses in resolveId and load, without reading or watching, when Vite would not serve the file', async () => {
+		const made = plugin({ include: '**/*.md' });
+		allow.check = () => false;
+		try {
+			expect(await rejection(() => resolveId(made, './a.md?metadata', `${ROOT}/src/i.ts`))).toEqual(FORGED);
+			const ctx = context();
+			expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(file)))).toEqual(FORGED);
+			expect(ctx.addWatchFile).not.toHaveBeenCalled();
+			expect(allow.calls.map(([, path]) => path)).toEqual([file, file]);
+		} finally {
+			reset();
+		}
+	});
+
+	it("asks with the hook's environment config, or the resolved config when the context has no environment", async () => {
+		const resolved = { root: ROOT, command: 'serve' } as ResolvedConfig;
+		const made = svelteMarkdown({ include: '**/*.md' });
+		(made.configResolved as (config: ResolvedConfig) => void)(resolved);
+		const environment = { config: { root: ROOT, command: 'serve' } };
+		try {
+			await resolveId(made, './a.md?metadata', `${ROOT}/src/i.ts`, context({ environment }));
+			await resolveId(made, './a.md?metadata', `${ROOT}/src/i.ts`);
+			expect(allow.calls.map(([config]) => config)).toEqual([environment.config, resolved]);
+			expect(allow.calls[0]?.[0]).toBe(environment.config);
+			expect(allow.calls[1]?.[0]).toBe(resolved);
+		} finally {
+			reset();
+		}
+	});
+
+	it('skips the check in a build, where Vite serves nothing and applies no fs.allow', async () => {
+		const made = plugin({ include: '**/*.md' });
+		allow.check = () => false;
+		try {
+			const environment = { config: { root: ROOT, command: 'build' } };
+			expect(await resolveId(made, './a.md?metadata', `${ROOT}/src/i.ts`, context({ environment }))).toBe(metadataId(file));
+			expect(allow.calls).toEqual([]);
+		} finally {
+			reset();
+		}
+	});
+
+	it('skips the check before Vite resolves the config, when there is no server yet', async () => {
+		const made = plugin({ include: '**/*.md' }, null);
+		allow.check = () => false;
+		try {
+			const id = join(slash(process.cwd()), 'a.md');
+			expect(await resolveId(made, './a.md?metadata', join(slash(process.cwd()), 'i.ts'))).toBe(metadataId(id));
+			expect(allow.calls).toEqual([]);
+		} finally {
+			reset();
+		}
+	});
+
+	it('never calls realpath or the fs.allow check for an id the cheaper checks refuse', async () => {
+		const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
+		const seen: string[] = [];
+		real.native = (path: string) => {
+			seen.push(path);
+			return path;
+		};
+		try {
+			for (const id of [`${ROOT}/src/drafts/d.md`, `${ROOT}/src//a.md`, `${ROOT}/src/a.txt`, `${ROOT}/other/a.md`, 'src/a.md']) {
+				expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(id))), id).toEqual(FORGED);
+			}
+			expect(seen).toEqual([]);
+			expect(allow.calls).toEqual([]);
+			await rejection(() => hook(made, 'load').handler.call(context(), metadataId(`${ROOT}/src/gone.md`)));
+			expect(seen).toEqual([`${ROOT}/src/gone.md`]);
+		} finally {
+			reset();
+		}
+	});
+
+	it('does not call realpath when fs.allow refuses', async () => {
+		const made = plugin({ include: '**/*.md' });
+		const seen: string[] = [];
+		real.native = (path: string) => {
+			seen.push(path);
+			return path;
+		};
+		allow.check = () => false;
+		try {
+			await rejection(() => hook(made, 'load').handler.call(context(), metadataId(file)));
+			expect(seen).toEqual([]);
+		} finally {
+			reset();
+		}
+	});
+});
+

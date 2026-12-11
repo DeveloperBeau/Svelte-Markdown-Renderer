@@ -5,8 +5,8 @@
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, posix, sep } from 'node:path';
-import type { Plugin, Rollup } from 'vite';
-import { createFilter } from 'vite';
+import type { Plugin, ResolvedConfig, Rollup } from 'vite';
+import { createFilter, isFileLoadingAllowed } from 'vite';
 import { MarkdownError } from '../entities/MarkdownError.js';
 import type { MarkdownOptions } from '../entities/options.js';
 import { codeFrame } from '../domain/codeFrame.js';
@@ -105,6 +105,18 @@ type Verdict = { included: boolean; threw: string | null };
 export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 	validateOptions(options);
 	let matches = matcher(options, process.cwd());
+	/** The resolved config, for a hook context that carries no environment of its own. */
+	let resolvedConfig: ResolvedConfig | null = null;
+	/**
+	 * Whether the dev server may serve `file` at all: Vite's own `server.fs.allow` and `server.fs.deny` check, which
+	 * the metadata route would otherwise skip, leaving include as the only boundary. In a build there is no server
+	 * and Vite applies no such check (a build reads whatever the project imports), so neither does this.
+	 */
+	const servable = (config: ResolvedConfig | undefined, file: string): boolean => {
+		const used = config ?? resolvedConfig;
+		if (used === null || used.command === 'build') return true;
+		return isFileLoadingAllowed(used as Parameters<typeof isFileLoadingAllowed>[0], file);
+	};
 	/**
 	 * The gate every hook that touches a path goes through. A path passes only when it is absolute, already
 	 * normalised (no "//", "." or ".." segments, which glob matching reads differently for include and exclude),
@@ -124,10 +136,11 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 	 * differ in case, nothing else may). On a case-insensitive
 	 * filesystem `src/Drafts/x.md` reads `src/drafts/x.md` while exclude (case-sensitive) misses it, and a symlink
 	 * reads a file by another path, so any difference refuses: with Vite's `resolve.preserveSymlinks` on, posts
-	 * reached through a symlink are refused on purpose. A missing file is refused the same way.
+	 * reached through a symlink are refused on purpose. A missing file is refused the same way, and so is a file
+	 * the dev server's fs.allow keeps out.
 	 */
-	const readable = (file: string): boolean => {
-		if (!gate(file).included) return false;
+	const readable = (file: string, config: ResolvedConfig | undefined): boolean => {
+		if (!gate(file).included || !servable(config, file)) return false;
 		try {
 			return sameFile(realpathSync.native(file), file);
 		} catch {
@@ -141,6 +154,7 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 		name: NAME,
 		enforce: 'pre',
 		configResolved(config) {
+			resolvedConfig = config;
 			matches = matcher(options, config.root);
 		},
 		resolveId: {
@@ -150,7 +164,7 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 				const resolved = await this.resolve(source.slice(0, -METADATA_QUERY.length), importer, { skipSelf: true });
 				// Requests reach here over HTTP too (/@fs/<path>.md?metadata), so an unresolved or refused path gets the
 				// same fixed error, which says nothing about whether the file exists or what it holds.
-				if (resolved === null || !readable(resolved.id)) return refuse(this);
+				if (resolved === null || !readable(resolved.id, this.environment?.config)) return refuse(this);
 				return metadataId(resolved.id);
 			}
 		},
@@ -161,7 +175,7 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 				const file = id.slice(METADATA_PREFIX.length, -METADATA_SUFFIX.length);
 				// Vite serves \0 ids over HTTP at /@id/__x00__..., so this id may be forged: the file is read only when it
 				// passes the gate as its own real path, and every other id, or a read that fails, gets the one fixed error.
-				if (!readable(file)) return refuse(this);
+				if (!readable(file, this.environment?.config)) return refuse(this);
 				let source: string;
 				try {
 					source = await readFile(file, 'utf8');

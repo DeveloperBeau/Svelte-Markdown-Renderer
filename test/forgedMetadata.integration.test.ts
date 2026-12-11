@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { posix, sep } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { svelteMarkdown } from '../dist/index.js';
+import { svelteMarkdown, type MarkdownOptions } from '../dist/index.js';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
 
 /** Paths as Vite writes ids: "/" separators on every platform, so they compare equal to ids and errors. */
@@ -67,14 +67,19 @@ async function project(): Promise<{ dir: string; root: string }> {
 }
 
 /** Runs `body` against a dev server for `root` on a free port, closing the server afterwards. */
-async function withServer(root: string, body: (port: number) => Promise<void>, preserveSymlinks = false): Promise<void> {
+async function withServer(
+	root: string,
+	body: (port: number) => Promise<void>,
+	preserveSymlinks = false,
+	options: MarkdownOptions = { include: 'src/**/*.md', exclude: 'src/drafts/**' }
+): Promise<void> {
 	const server: ViteDevServer = await createServer({
 		root,
 		configFile: false,
 		logLevel: 'silent',
 		resolve: { preserveSymlinks },
 		server: { port: 0, strictPort: false, ws: false },
-		plugins: [svelteMarkdown({ include: 'src/**/*.md', exclude: 'src/drafts/**' })]
+		plugins: [svelteMarkdown(options)]
 	});
 	try {
 		await server.listen();
@@ -167,6 +172,36 @@ describe('dev server: posts in a symlinked folder', () => {
 				expect((await raw(port, '/src/real/linked.md?metadata&import')).status).toBe(200);
 			},
 			true
+		);
+	});
+});
+
+describe('dev server: server.fs.allow', () => {
+	it('refuses ?metadata for a file outside fs.allow even when include matches it, as Vite refuses the file itself', { timeout: 30000 }, async () => {
+		const { dir, root } = await project();
+		// A package.json makes app/ the workspace root, so Vite's default fs.allow is app/ and secret/ lies outside it.
+		await writeFile(join(root, 'package.json'), '{ "name": "app", "private": true }');
+		const outside = join(dir, 'secret', 'draft.md');
+		const missing = join(dir, 'secret', 'missing.md');
+		await withServer(
+			root,
+			async (port) => {
+				// Plain Vite refuses the file itself: the boundary this plugin must keep.
+				expect((await raw(port, fsUrl(outside))).status).toBe(403);
+				const viaFs = await raw(port, `${fsUrl(outside)}?metadata&import`);
+				refused(viaFs, outside, '/@fs/ outside fs.allow');
+				const dotted = `${root}/../secret/draft.md`;
+				refused(await raw(port, `${fsUrl(dotted)}?metadata&import`), outside, '/@fs/<root>/../ outside fs.allow');
+				refused(await raw(port, forged(outside)), outside, '/@id/ outside fs.allow');
+				// The same response as for a file that does not exist, so it is no existence oracle.
+				const absent = await raw(port, `${fsUrl(missing)}?metadata&import`);
+				expect(viaFs.text.split(outside).join('<path>')).toBe(absent.text.split(missing).join('<path>'));
+				const ok = await raw(port, '/src/post.md?metadata&import');
+				expect(ok.status).toBe(200);
+				expect(ok.text).toContain('Public post');
+			},
+			false,
+			{ include: '**/*.md' }
 		);
 	});
 });

@@ -29,9 +29,24 @@ const RETRIES = 5;
  * Writes `text` to a unique temp name beside `file`, then renames it into place, so readers never see a partial
  * file. Concurrent writers of a content-hashed file write the same text, but on Windows a rename onto a file
  * another writer has open or just replaced fails with EPERM (or EACCES, EBUSY, EEXIST). Such a failure counts as
- * success once `file` holds `text`; otherwise the rename is retried a few times. The temp file is always removed.
+ * success once `file` holds `text`; otherwise the rename is retried a few times. Reading `file` to check can be
+ * busy too, which also means trying again. The temp file is always removed.
  */
-export async function writeAtomic(file: string, text: string, move: (from: string, to: string) => Promise<void> = rename): Promise<void> {
+export async function writeAtomic(
+	file: string,
+	text: string,
+	move: (from: string, to: string) => Promise<void> = rename,
+	read: (file: string) => string = (path) => readFileSync(path, 'utf8')
+): Promise<void> {
+	/** Whether `file` already holds `text`; a busy read (Windows) counts as not yet, so the loop tries again. */
+	const holds = (): boolean => {
+		try {
+			return existsSync(file) && read(file) === text;
+		} catch (error) {
+			if (!BUSY.has(String((error as NodeJS.ErrnoException).code))) throw error;
+		}
+		return false;
+	};
 	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	await writeFile(temp, text);
 	try {
@@ -41,7 +56,7 @@ export async function writeAtomic(file: string, text: string, move: (from: strin
 				return;
 			} catch (error) {
 				if (!BUSY.has(String((error as NodeJS.ErrnoException).code))) throw error;
-				if (existsSync(file) && readFileSync(file, 'utf8') === text) return;
+				if (holds()) return;
 				if (attempt === RETRIES) throw error;
 				await new Promise((resolve) => setTimeout(resolve, 20));
 			}

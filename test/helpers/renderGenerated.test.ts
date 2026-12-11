@@ -183,6 +183,38 @@ describe('writeAtomic', () => {
 		expect(readdirSync(dir).filter((name) => name.startsWith('stuck'))).toEqual([]);
 	});
 
+	it('retries when reading the file to compare is busy too, and succeeds once it reads the same text', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'busy-read.js');
+		writeFileSync(file, 'text');
+		let reads = 0;
+		const move = async () => {
+			throw failure('EPERM');
+		};
+		const read = (path: string) => {
+			reads++;
+			if (reads < 3) throw failure('EBUSY');
+			return readFileSync(path, 'utf8');
+		};
+		await writeAtomic(file, 'text', move, read);
+		expect(reads).toBe(3);
+		expect(readdirSync(dir).filter((name) => name.startsWith('busy-read'))).toEqual(['busy-read.js']);
+	});
+
+	it('rethrows any other error from reading the file to compare, removing the temp file', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'bad-read.js');
+		writeFileSync(file, 'text');
+		const move = async () => {
+			throw failure('EPERM');
+		};
+		const read = () => {
+			throw failure('EIO');
+		};
+		await expect(writeAtomic(file, 'text', move, read)).rejects.toThrow('EIO: rename');
+		expect(readdirSync(dir).filter((name) => name.startsWith('bad-read'))).toEqual(['bad-read.js']);
+	});
+
 	it('rethrows any other rename error at once, removing the temp file', async () => {
 		mkdirSync(dir, { recursive: true });
 		const file = join(dir, 'other.js');

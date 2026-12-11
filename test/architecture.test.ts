@@ -80,6 +80,27 @@ describe('ring check: failures', () => {
 		expect(rules({ 'src/domain/a.ts': "import('a'); import ('b');" })).toEqual(['dynamic-import', 'dynamic-import']);
 	});
 
+	it('lets vitePlugin import exactly createFilter and isFileLoadingAllowed from vite at runtime, plus any type', () => {
+		const file = 'src/infrastructure/vitePlugin.ts';
+		expect(rules({ [file]: "import { createFilter, isFileLoadingAllowed } from 'vite';" })).toEqual([]);
+		expect(rules({ [file]: "import { createFilter } from 'vite';\nimport { isFileLoadingAllowed } from 'vite';" })).toEqual([]);
+		expect(rules({ [file]: "import { createFilter, type Plugin } from 'vite';\nimport type { Rollup } from 'vite';" })).toEqual([]);
+	});
+
+	it.each([
+		["import { createFilter, build } from 'vite';", 'runtime import of build from vite'],
+		["import { createFilter as build, isFileLoadingAllowed } from 'vite';\nimport { loadEnv as isFileLoadingAllowed2 } from 'vite';", 'runtime import of loadEnv from vite'],
+		["import vite from 'vite';", 'runtime import of default from vite'],
+		["import * as vite from 'vite';", 'runtime import of * from vite'],
+		["import 'vite';", 'runtime import of vite for its side effects'],
+		["export { createFilter } from 'vite';", 'runtime re-export from vite'],
+		["import { createFilter } from 'vite/internal';", 'runtime import of vite/internal']
+	])('reports %j in vitePlugin', (source, detail) => {
+		expect(checkRings({ 'src/infrastructure/vitePlugin.ts': source })).toEqual([
+			{ file: 'src/infrastructure/vitePlugin.ts', rule: 'runtime-import', detail }
+		]);
+	});
+
 	it('reports a runtime vite import outside vitePlugin', () => {
 		const v = checkRings({ 'src/domain/parse.ts': "import { createFilter } from 'vite';" });
 		expect(v).toEqual([{ file: 'src/domain/parse.ts', rule: 'runtime-import', detail: 'runtime import of vite' }]);

@@ -32,6 +32,23 @@ export function ringOf(path: string): Ring | undefined {
 interface Import {
 	spec: string;
 	typeOnly: boolean;
+	/**
+	 * What a runtime import binds: the imported names (`default` for a default import, `*` for a namespace), an
+	 * empty list for a side-effect import, or null for a re-export or `import x = require()`.
+	 */
+	names: string[] | null;
+}
+
+/** The names a runtime import declaration binds from its module, leaving out type-only specifiers. */
+function boundNames(clause: ts.ImportClause | undefined): string[] {
+	if (clause === undefined) return [];
+	const names = clause.name === undefined ? [] : ['default'];
+	const bindings = clause.namedBindings;
+	if (bindings !== undefined && ts.isNamespaceImport(bindings)) return [...names, '*'];
+	for (const element of bindings?.elements ?? []) {
+		if (!element.isTypeOnly) names.push((element.propertyName ?? element.name).text);
+	}
+	return names;
 }
 
 interface Scan {
@@ -47,15 +64,15 @@ function scan(file: string, source: string): Scan {
 	let dynamicImports = 0;
 	const visit = (node: ts.Node): void => {
 		if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-			imports.push({ spec: node.moduleSpecifier.text, typeOnly: node.importClause?.isTypeOnly ?? false });
+			imports.push({ spec: node.moduleSpecifier.text, typeOnly: node.importClause?.isTypeOnly ?? false, names: boundNames(node.importClause) });
 		} else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-			imports.push({ spec: node.moduleSpecifier.text, typeOnly: node.isTypeOnly });
+			imports.push({ spec: node.moduleSpecifier.text, typeOnly: node.isTypeOnly, names: null });
 		} else if (
 			ts.isImportEqualsDeclaration(node) &&
 			ts.isExternalModuleReference(node.moduleReference) &&
 			ts.isStringLiteral(node.moduleReference.expression)
 		) {
-			imports.push({ spec: node.moduleReference.expression.text, typeOnly: node.isTypeOnly });
+			imports.push({ spec: node.moduleReference.expression.text, typeOnly: node.isTypeOnly, names: null });
 		} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
 			dynamicImports++;
 		}
@@ -77,9 +94,20 @@ function isPackage(spec: string, name: string): boolean {
 	return spec === name || spec.startsWith(`${name}/`);
 }
 
+/** The only runtime bindings `src/infrastructure/vitePlugin.ts` may take from `vite`. */
+const VITE_NAMES: ReadonlySet<string> = new Set(['createFilter', 'isFileLoadingAllowed']);
+
 /** Files that may import `spec` at runtime. */
 function runtimeAllowed(file: string, spec: string): boolean {
 	return (file === VITE_FILE && spec === 'vite') || (file === SCRIPT_FILE && spec === 'svelte/compiler');
+}
+
+/** Why a runtime import of `vite` in vitePlugin is not allowed, or null when it binds only allowed names. */
+function viteProblem(names: string[] | null): string | null {
+	if (names === null) return 'runtime re-export from vite';
+	if (names.length === 0) return 'runtime import of vite for its side effects';
+	const bad = names.find((name) => !VITE_NAMES.has(name));
+	return bad === undefined ? null : `runtime import of ${bad} from vite`;
 }
 
 // Reach rules follow runtime imports only. A type-only import is erased at build time, so
@@ -113,7 +141,7 @@ export function checkRings(files: Files): Violation[] {
 		for (let i = 0; i < dynamicImports; i++) {
 			violations.push({ file, rule: 'dynamic-import', detail: 'dynamic import()' });
 		}
-		for (const { spec, typeOnly } of imports) {
+		for (const { spec, typeOnly, names } of imports) {
 			if (isRelative(spec)) {
 				const target = resolve(file, spec);
 				const targetRing = ringOf(target);
@@ -124,6 +152,9 @@ export function checkRings(files: Files): Violation[] {
 				}
 			} else if (!typeOnly && (isPackage(spec, 'vite') || isPackage(spec, 'svelte')) && !runtimeAllowed(file, spec)) {
 				violations.push({ file, rule: 'runtime-import', detail: `runtime import of ${spec}` });
+			} else if (!typeOnly && file === VITE_FILE && spec === 'vite') {
+				const problem = viteProblem(names);
+				if (problem !== null) violations.push({ file, rule: 'runtime-import', detail: problem });
 			}
 		}
 	}
