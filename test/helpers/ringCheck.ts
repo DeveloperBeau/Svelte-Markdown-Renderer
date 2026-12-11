@@ -152,7 +152,8 @@ export function checkRings(files: Files): Violation[] {
 				}
 			} else if (!typeOnly && (isPackage(spec, 'vite') || isPackage(spec, 'svelte')) && !runtimeAllowed(file, spec)) {
 				violations.push({ file, rule: 'runtime-import', detail: `runtime import of ${spec}` });
-			} else if (!typeOnly && file === VITE_FILE && spec === 'vite') {
+			} else if (!typeOnly && spec === 'vite') {
+				// Only vitePlugin gets here: the branch above reports a runtime vite import anywhere else.
 				const problem = viteProblem(names);
 				if (problem !== null) violations.push({ file, rule: 'runtime-import', detail: problem });
 			}
