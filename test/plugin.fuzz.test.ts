@@ -4,8 +4,15 @@
 
 import { dirname, posix, resolve } from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metadataId, svelteMarkdown } from '../src/infrastructure/vitePlugin.js';
+
+/** The realpath the plugin sees: by default each path is its own real path, so tests need no real files. */
+const real = vi.hoisted(() => ({ native: (file: string): string => file }));
+vi.mock('node:fs', async (original) => ({
+	...(await original<object>()),
+	realpathSync: { native: (file: string) => real.native(file) }
+}));
 
 const reads = vi.hoisted(() => [] as string[]);
 vi.mock('node:fs/promises', async (original) => ({
@@ -102,7 +109,8 @@ const SLASHES = ['/', '/', '/', '//', '/./', '/x/../', '/drafts/../', '/../posts
  * src/posts/drafts, ending in ".md" with no "?", "#" or "\0".
  */
 function oracle(file: string): boolean {
-	return posix.normalize(file) === file && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file);
+	// The modelled filesystem is case-insensitive with every real name in lower case, so only that spelling is real.
+	return posix.normalize(file) === file && file === file.toLowerCase() && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file);
 }
 
 /** Endings and insertions that try to make a path look like an included .md file. */
@@ -113,7 +121,14 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 	(made.configResolved as (config: ResolvedConfig) => void)({ root: ROOT } as ResolvedConfig);
 	const load = (made.load as unknown as Hook).handler;
 	const watch = { ...context, addWatchFile() {} };
-	const drawn = { included: 0, refused: 0, unnormalised: 0 };
+	const drawn = { included: 0, refused: 0, unnormalised: 0, cased: 0 };
+	// A case-insensitive filesystem where every real name is lower case: any spelling finds the lower-case file.
+	beforeEach(() => {
+		real.native = (file: string) => file.toLowerCase();
+	});
+	afterEach(() => {
+		real.native = (file: string) => file;
+	});
 
 	for (const seed of fuzzSeeds()) {
 		it(`seed ${seed}`, async () => {
@@ -122,9 +137,18 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 				const under = pick(next, [ROOT, `${ROOT}/src/posts`, `${ROOT}/src/posts/drafts`, `${ROOT}/src`, '/etc', '/other/src/posts']);
 				const base = path(next, under).replace(/\//g, () => (oneIn(next, 4) ? pick(next, SLASHES) : '/'));
 				const trick = pick(next, TRICKS);
-				const forged = oneIn(next, 3) ? base.slice(0, -'.md'.length) + trick : base + trick;
-				// One in four is a plain post path, so included ids are drawn often enough to be checked too.
-				const file = oneIn(next, 4) ? path(next, `${ROOT}/src/posts`) : forged;
+				const stem = oneIn(next, 3) ? base.slice(0, -'.md'.length) + trick : base + trick;
+				// One in four is a plain post path, so included ids are drawn often enough to be checked too, and one in
+				// four is a case alias: a post or draft path with one name after src/posts upper-cased, the shape that gets
+				// past exclude (case-sensitive) on a case-insensitive filesystem.
+				const shape = pick(next, ['plain', 'alias', 'forged', 'forged']);
+				let file = stem;
+				if (shape === 'plain') file = path(next, `${ROOT}/src/posts`);
+				if (shape === 'alias') {
+					const parts = path(next, pick(next, [`${ROOT}/src/posts`, `${ROOT}/src/posts/drafts`])).split('/');
+					const at = 4 + Math.floor(next() * (parts.length - 4));
+					file = parts.map((part, k) => (k === at ? part.toUpperCase() : part)).join('/');
+				}
 				ids.push({ file, included: oracle(file) });
 			});
 			for (const { file, included } of ids) {
@@ -136,6 +160,9 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 					error = caught;
 				}
 				drawn[included ? 'included' : 'refused']++;
+				// A case alias that include and exclude (both case-sensitive) and the other checks would let through.
+				const aliased = file !== file.toLowerCase() && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file) && posix.normalize(file) === file;
+				if (aliased) drawn.cased++;
 				// An unnormalised path under src/posts (the doubled-slash exclude bypass shape), which must still be refused.
 				if (posix.normalize(file) !== file && /\/posts\/.*\.md$/.test(file) && !/[?#\0]/.test(file)) drawn.unnormalised++;
 				expect(reads, file).toEqual(included ? [file] : []);
@@ -148,5 +175,6 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 		expect(drawn.included).toBeGreaterThan(0);
 		expect(drawn.refused).toBeGreaterThan(0);
 		expect(drawn.unnormalised).toBeGreaterThan(0);
+		expect(drawn.cased).toBeGreaterThan(0);
 	});
 });

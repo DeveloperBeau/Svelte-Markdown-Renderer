@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -103,6 +104,29 @@ describe('dev server: requests built to get around the gate', () => {
 			const ok = await raw(port, '/src/post.md?metadata&import');
 			expect(ok.status).toBe(200);
 			expect(ok.text).toContain('Public post');
+		});
+	});
+});
+
+/** Whether the filesystem under `dir` finds a file by a name that differs only in letter case. */
+async function caseInsensitive(dir: string): Promise<boolean> {
+	await writeFile(join(dir, 'CaseProbe.txt'), '');
+	return existsSync(join(dir, 'caseprobe.txt'));
+}
+
+describe('dev server: letter-case aliases', () => {
+	it('refuses a case alias of an excluded draft, which a case-insensitive filesystem would read', { timeout: 30000 }, async (ctx) => {
+		const { root } = await project();
+		// On a case-sensitive filesystem the alias names no file, so there is no bypass to show.
+		if (!(await caseInsensitive(root))) ctx.skip('the test filesystem is case-sensitive, so a case alias names no file');
+		await withServer(root, async (port) => {
+			refused(await raw(port, '/src/Drafts/draft.md?metadata&import'), 'draft.md', 'case alias by URL');
+			const alias = `${root}/src/DRAFTS/draft.md`;
+			refused(await raw(port, forged(alias)), alias, '/@id/ case alias');
+			const post = `${root}/src/POST.md`;
+			refused(await raw(port, forged(post)), post, '/@id/ case alias of an included post');
+			const ok = await raw(port, forged(`${root}/src/post.md`));
+			expect(ok.status).toBe(200);
 		});
 	});
 });

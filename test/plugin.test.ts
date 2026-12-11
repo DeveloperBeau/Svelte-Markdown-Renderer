@@ -11,6 +11,13 @@ import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { MarkdownOptions } from '../src/entities/options.js';
 import { metadataId, rethrow, svelteMarkdown, toRollupError } from '../src/infrastructure/vitePlugin.js';
 
+/** The realpath the plugin sees: by default each path is its own real path, so tests need no real files. */
+const real = vi.hoisted(() => ({ native: (file: string): string => file }));
+vi.mock('node:fs', async (original) => ({
+	...(await original<object>()),
+	realpathSync: { native: (file: string) => real.native(file) }
+}));
+
 const ROOT = '/proj';
 const PREFIX = '\0svelte-markdown-renderer:metadata:';
 
@@ -122,7 +129,7 @@ describe('svelteMarkdown: include', () => {
 		expect(seen).toEqual([`${ROOT}/posts/a.md`, `${ROOT}/other/a.md`]);
 	});
 
-	it('turns a throwing predicate into a MarkdownError that names no path', () => {
+	it('turns a throwing predicate into a MarkdownError naming the id', () => {
 		const made = plugin({
 			include: () => {
 				throw new TypeError('bad predicate');
@@ -130,9 +137,10 @@ describe('svelteMarkdown: include', () => {
 		});
 		expect(() => transform(made, 'a', `${ROOT}/a.md`)).toThrow(
 			expect.objectContaining({
-				id: '<markdown>',
-				loc: { file: '<markdown>', line: 1, column: 0 },
-				message: '<markdown>:1:1: Expected the include predicate to decide on this file, but it threw: bad predicate'
+				id: `${ROOT}/a.md`,
+				loc: { file: `${ROOT}/a.md`, line: 1, column: 0 },
+				message: `${ROOT}/a.md:1:1: Expected the include predicate to decide on this file, but it threw: bad predicate`,
+				frame: '1 | a\n  | ^'
 			})
 		);
 	});
@@ -159,23 +167,23 @@ describe('svelteMarkdown: transform', () => {
 		expect(result.code.startsWith('<svelte:options runes={true} />\n')).toBe(true);
 	});
 
-	const NOT_INCLUDED = {
-		message:
-			'<markdown>:1:1: Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.',
-		id: '<markdown>',
-		loc: { file: '<markdown>', line: 1, column: 0 }
-	};
+	const notIncluded = (id: string, frame: string) => ({
+		message: `${id}:1:1: Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.`,
+		id,
+		loc: { file: id, line: 1, column: 0 },
+		frame
+	});
 
-	it('throws "not in include", with no path or frame, for a query-less .md outside include', () => {
+	it('throws "not in include", naming the file with a frame, for a query-less .md outside include', () => {
 		const error = rejection(() => transform(plugin({ include: 'src/**/*.md' }), '# raw', `${ROOT}/README.md`));
-		return expect(error).resolves.toEqual(NOT_INCLUDED);
+		return expect(error).resolves.toEqual(notIncluded(`${ROOT}/README.md`, '1 | # raw\n  | ^'));
 	});
 
 	it.each([`${ROOT}/src//drafts/x.md`, `${ROOT}/src/./x.md`, `${ROOT}/src/drafts/../x.md`, 'src/x.md', `${ROOT}/src/x#.md`])(
 		'refuses the id %j, which is not absolute and normalised, even when include would match it',
 		async (id) => {
 			const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
-			expect(await rejection(() => transform(made, 'a', id))).toEqual(NOT_INCLUDED);
+			expect(await rejection(() => transform(made, 'a', id))).toEqual(notIncluded(id, '1 | a\n  | ^'));
 		}
 	);
 
@@ -237,6 +245,40 @@ describe('svelteMarkdown: the metadata module', () => {
 			expect(await resolveId(plugin({ include: '**/*.md' }), source)).toBeNull();
 		}
 	);
+
+	it.each([
+		['a case alias', (file: string) => file.toLowerCase()],
+		['a symlinked path', () => `${ROOT}/real/post.md`],
+		['a path spelled with other separators', (file: string) => file.split('/').join('\\')]
+	])('throws the fixed error from resolveId and load when the real path is %s', async (_, native) => {
+		const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
+		const file = `${ROOT}/src/Drafts/post.md`;
+		real.native = native;
+		try {
+			expect(await rejection(() => resolveId(made, './x.md?metadata', `${ROOT}/i.ts`, context({ resolve: async () => ({ id: file }) })))).toEqual(
+				FORGED
+			);
+			const ctx = context();
+			expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(file)))).toEqual(FORGED);
+			expect(ctx.addWatchFile).not.toHaveBeenCalled();
+		} finally {
+			real.native = (path: string) => path;
+		}
+	});
+
+	it('throws the fixed error from resolveId and load when realpath throws, as for a missing file', async () => {
+		const made = plugin({ include: 'src/**/*.md' });
+		real.native = () => {
+			throw new Error('ENOENT: /proj/src/a.md');
+		};
+		try {
+			const id = `${ROOT}/src/a.md`;
+			expect(await rejection(() => resolveId(made, './a.md?metadata', `${ROOT}/src/i.ts`))).toEqual(FORGED);
+			expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(id)))).toEqual(FORGED);
+		} finally {
+			real.native = (path: string) => path;
+		}
+	});
 
 	it('throws the fixed error when Vite can not resolve the file, as for one that exists', async () => {
 		const made = plugin({ include: '**/*.md' });

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, posix } from 'node:path';
+import { isAbsolute, posix, sep } from 'node:path';
 import type { Plugin, Rollup } from 'vite';
 import { createFilter } from 'vite';
 import { MarkdownError } from '../entities/MarkdownError.js';
@@ -31,9 +32,8 @@ const NOT_INCLUDED =
 
 /** The one error for a metadata request or id that is not an included `.md` file, so it reveals nothing about the path. */
 const FORGED = 'Expected the metadata id of a file matched by include: ?metadata is only for included files.';
-/** The file named in errors about a refused path, in place of the path itself. */
+/** The file named in errors about a refused metadata path, in place of the path itself. */
 const METADATA_FILE = '<metadata>';
-const MARKDOWN_FILE = '<markdown>';
 
 type Matcher = (id: string) => boolean;
 type ErrorContext = { error(error: Rollup.RollupError): never };
@@ -105,6 +105,19 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			return { included: false, threw: shown(error) };
 		}
 	};
+	/**
+	 * The gate for a path about to be read: it must also be the file's own real path. On a case-insensitive
+	 * filesystem `src/Drafts/x.md` reads `src/drafts/x.md` while exclude (case-sensitive) misses it, and a symlink
+	 * reads a file by another path, so any difference refuses. A missing file is refused the same way.
+	 */
+	const readable = (file: string): boolean => {
+		if (!gate(file).included) return false;
+		try {
+			return realpathSync.native(file).split(sep).join('/') === file;
+		} catch {
+			return false;
+		}
+	};
 	/** Reports the one fixed error for a refused metadata request or id, naming no path and showing no frame. */
 	const refuse = (ctx: ErrorContext): never => rethrow(ctx, new MarkdownError(METADATA_FILE, 1, 1, FORGED), METADATA_FILE, null);
 	return {
@@ -120,7 +133,7 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 				const resolved = await this.resolve(source.slice(0, -METADATA_QUERY.length), importer, { skipSelf: true });
 				// Requests reach here over HTTP too (/@fs/<path>.md?metadata), so an unresolved or refused path gets the
 				// same fixed error, which says nothing about whether the file exists or what it holds.
-				if (resolved === null || !gate(resolved.id).included) return refuse(this);
+				if (resolved === null || !readable(resolved.id)) return refuse(this);
 				return metadataId(resolved.id);
 			}
 		},
@@ -130,8 +143,8 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 				if (!id.startsWith(METADATA_PREFIX) || !id.endsWith(METADATA_SUFFIX)) return null;
 				const file = id.slice(METADATA_PREFIX.length, -METADATA_SUFFIX.length);
 				// Vite serves \0 ids over HTTP at /@id/__x00__..., so this id may be forged: the file is read only when it
-				// passes the gate, and every other id, or a read that fails, gets the one fixed error.
-				if (!gate(file).included) return refuse(this);
+				// passes the gate as its own real path, and every other id, or a read that fails, gets the one fixed error.
+				if (!readable(file)) return refuse(this);
 				let source: string;
 				try {
 					source = await readFile(file, 'utf8');
@@ -151,12 +164,13 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			handler(code, id) {
 				if (!isMarkdownFile(id)) return null;
 				const { included, threw } = gate(id);
-				// A refused id is reported without its path or a frame, as in the other hooks.
+				// Transform runs only on ids Vite already chose to serve, with their content in hand, so its errors name
+				// the file and show a frame for debugging.
 				if (threw !== null) {
 					const message = `Expected the include predicate to decide on this file, but it threw: ${threw}`;
-					return rethrow(this, new MarkdownError(MARKDOWN_FILE, 1, 1, message), MARKDOWN_FILE, null);
+					return rethrow(this, new MarkdownError(id, 1, 1, message), id, code);
 				}
-				if (!included) return rethrow(this, new MarkdownError(MARKDOWN_FILE, 1, 1, NOT_INCLUDED), MARKDOWN_FILE, null);
+				if (!included) return rethrow(this, new MarkdownError(id, 1, 1, NOT_INCLUDED), id, code);
 				try {
 					return { code: compileMarkdown(code, id, options), map: { mappings: '' } };
 				} catch (error) {
