@@ -36,7 +36,7 @@ function probe() {
 	const plugin: Plugin = {
 		name: 'probe',
 		hotUpdate({ file, modules }) {
-			heard.push(`${this.environment.name} ${file}`);
+			heard.push(`hot ${this.environment.name} ${file}`);
 			if (file !== target) return;
 			updates.push({ environment: this.environment.name, ids: modules.map((mod: EnvironmentModuleNode) => mod.id) });
 			seen.add(this.environment.name);
@@ -58,7 +58,9 @@ function probe() {
 			};
 		});
 	};
-	return { plugin, updates, next };
+	/** Records the watcher's own events too, so a timeout shows whether the change reached the watcher at all. */
+	const listen = (server: ViteDevServer) => server.watcher.on('all', (event, path) => heard.push(`watch ${event} ${slash(path)}`));
+	return { plugin, updates, next, listen };
 }
 
 let dirs: string[] = [];
@@ -119,7 +121,7 @@ describe('dev server hot updates', () => {
 	it('updates the page and its metadata module, reports errors and recovers', { timeout: 30000 }, async () => {
 		const { root, outside } = await workspace();
 		const file = join(root, 'src', 'page.md');
-		const { plugin, updates, next } = probe();
+		const { plugin, updates, next, listen } = probe();
 		const server = await createServer({
 			root,
 			configFile: false,
@@ -142,6 +144,7 @@ describe('dev server hot updates', () => {
 			expect(pageModule?.transformResult).not.toBeNull();
 			// The watched file is recorded as an import of the metadata module, so a change reaches its importers.
 			expect([...(metadataModule?.importedModules ?? [])].map((mod) => mod.file)).toContain(file);
+			listen(server);
 			await watcherLive(server, join(root, 'src'));
 
 			// 1. An edit to the body and title invalidates both modules, and the client update holds the metadata.
