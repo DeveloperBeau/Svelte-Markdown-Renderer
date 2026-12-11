@@ -18,6 +18,8 @@ const { join } = posix;
 const EXAMPLE = join(slash(import.meta.dirname), '..', 'example');
 const METADATA_ID = (file: string) => `\0svelte-markdown-renderer:metadata:${file}.smr-metadata.js`;
 const TIMEOUT = 5000;
+/** Twice chokidar's 50 ms change throttle. */
+const QUIET = 100;
 
 type Update = { environment: string; ids: (string | null)[] };
 
@@ -58,9 +60,28 @@ function probe() {
 			};
 		});
 	};
+	/** When the watcher last reported each path. */
+	const lastEvent = new Map<string, number>();
 	/** Records the watcher's own events too, so a timeout shows whether the change reached the watcher at all. */
-	const listen = (server: ViteDevServer) => server.watcher.on('all', (event, path) => heard.push(`watch ${event} ${slash(path)}`));
-	return { plugin, updates, next, listen };
+	const listen = (server: ViteDevServer) =>
+		server.watcher.on('all', (event, path) => {
+			heard.push(`watch ${event} ${slash(path)}`);
+			lastEvent.set(slash(path), Date.now());
+		});
+	/**
+	 * Writes `text` to `file` and resolves once both environments saw the hot update. The watcher drops a "change"
+	 * for a path that comes within 50 ms of the last one it reported for that path (chokidar's change throttle,
+	 * used whenever it watches with fs.watch: on Linux and Windows, and here everywhere), so the write waits until
+	 * QUIET ms have passed since the file's last event.
+	 */
+	const edit = async (file: string, text: string): Promise<void> => {
+		const wait = (lastEvent.get(file) ?? 0) + QUIET - Date.now();
+		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+		const updated = next(file);
+		await writeFile(file, text);
+		await updated;
+	};
+	return { plugin, updates, edit, listen };
 }
 
 let dirs: string[] = [];
@@ -121,12 +142,14 @@ describe('dev server hot updates', () => {
 	it('updates the page and its metadata module, reports errors and recovers', { timeout: 30000 }, async () => {
 		const { root, outside } = await workspace();
 		const file = join(root, 'src', 'page.md');
-		const { plugin, updates, next, listen } = probe();
+		const { plugin, updates, edit, listen } = probe();
 		const server = await createServer({
 			root,
 			configFile: false,
 			logLevel: 'silent',
-			server: { middlewareMode: true, ws: false },
+			// The fs.watch watcher that Linux and Windows use, on every platform: macOS would otherwise use fsevents,
+			// which hides the change throttle that `edit` has to wait out, so local runs would not show it.
+			server: { middlewareMode: true, ws: false, watch: { useFsEvents: false, usePolling: false } },
 			plugins: [
 				svelteMarkdown({ include: ['src/**/*.md', '../content/*.md'] }),
 				svelte({ configFile: false, extensions: ['.svelte', '.md'] }),
@@ -148,9 +171,7 @@ describe('dev server hot updates', () => {
 			await watcherLive(server, join(root, 'src'));
 
 			// 1. An edit to the body and title invalidates both modules, and the client update holds the metadata.
-			let updated = next(file);
-			await writeFile(file, '---\ntitle: A new title\n---\n## A new heading\n\nNew text.\n');
-			await updated;
+			await edit(file, '---\ntitle: A new title\n---\n## A new heading\n\nNew text.\n');
 			expect(metadataModule?.transformResult).toBeNull();
 			expect(pageModule?.transformResult).toBeNull();
 			const client = updates.find((update) => update.environment === 'client');
@@ -159,9 +180,7 @@ describe('dev server hot updates', () => {
 			expect(await page(server)).toEqual({ html: expect.stringContaining('<h2>A new heading</h2>'), title: 'A new title' });
 
 			// 2. Invalid Markdown rejects with its position; fixing it recovers.
-			updated = next(file);
-			await writeFile(file, '---\ntitle: Broken\n---\n## Heading\n\nA [link](javascript:x).\n');
-			await updated;
+			await edit(file, '---\ntitle: Broken\n---\n## Heading\n\nA [link](javascript:x).\n');
 			let error: unknown = null;
 			try {
 				await server.ssrLoadModule('/src/page.md');
@@ -170,17 +189,13 @@ describe('dev server hot updates', () => {
 			}
 			expect(error).toMatchObject({ loc: { file, line: 6, column: 2 } });
 			expect((error as Error).message).toContain(`${file}:6:3: Expected a relative URL`);
-			updated = next(file);
-			await writeFile(file, '---\ntitle: Fixed\n---\n## Fixed heading\n');
-			await updated;
+			await edit(file, '---\ntitle: Fixed\n---\n## Fixed heading\n');
 			expect(await page(server)).toEqual({ html: expect.stringContaining('<h2>Fixed heading</h2>'), title: 'Fixed' });
 
 			// 3. A post outside the root is watched only because its metadata module asked for it.
 			const read = async () => ((await server.ssrLoadModule(`/@fs${outside}?metadata`)) as { metadata: { title: string } }).metadata.title;
 			expect(await read()).toBe('Outside');
-			updated = next(outside);
-			await writeFile(outside, '---\ntitle: Outside, edited\n---\nA note.\n');
-			await updated;
+			await edit(outside, '---\ntitle: Outside, edited\n---\nA note.\n');
 			expect(await read()).toBe('Outside, edited');
 		} finally {
 			await server.close();
