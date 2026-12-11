@@ -992,7 +992,10 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 		const rule = 'Expected exactly "---" for a horizontal rule.';
 		expect(fails('- a\n- b\n\n\n- - -')).toEqual([5, 1, rule]);
 		expect(fails('- a\n\n- ---')).toEqual([3, 1, rule]);
+		// Control: a star break never matches the list marker pattern, so it never reached the changed check.
 		expect(fails('1. a\n\n* * *')).toEqual([3, 1, rule]);
+		// A dash break after an ordered list: a different marker kind, so it never read as resuming the list.
+		expect(fails('1. a\n\n- - -')).toEqual([3, 1, rule]);
 	});
 
 	it('rejects an indented line after a blank line in a list', () => {
