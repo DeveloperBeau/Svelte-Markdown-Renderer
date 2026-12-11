@@ -73,6 +73,13 @@ function flipping(at: Pos, node: LayoutNode): unknown {
 	};
 }
 
+/** A group holding the replaced node and then itself. */
+function cyclic(at: Pos, node: LayoutNode): unknown {
+	const group = { kind: 'group', element: 'section', children: [node] as unknown[], ...at };
+	group.children.push(group);
+	return group;
+}
+
 /**
  * One corruption per review-focus case. `node` builds a bad node from the one it replaces (and is reported at that
  * node's position); `whole` replaces the rule's entire output (reported at line 1, column 1).
@@ -100,6 +107,7 @@ const CORRUPTIONS: readonly Corruption[] = [
 	},
 	{ name: 'node holding a function', node: (_, n) => ({ ...n, handler: () => 1 }), at: 'start' },
 	{ name: 'getter that flips', node: flipping, at: 'node' },
+	{ name: 'node containing itself', node: cyclic, at: 'node' },
 	{ name: 'non-array return', whole: (nodes) => ({ nodes }) }
 ];
 

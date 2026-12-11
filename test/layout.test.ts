@@ -6,9 +6,11 @@ import { describe, expect, it } from 'vitest';
 import type { LayoutNode, LayoutRule } from '../src/entities/layout.js';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { Block, Inline, PropValue, ScriptImport } from '../src/entities/tree.js';
-import { applyLayout, leadParagraph, wrapSections, type LayoutLimits } from '../src/domain/layout.js';
+import { applyLayout, GROUP_ELEMENTS, leadParagraph, MAX_LAYOUT_DEPTH, wrapSections, type LayoutLimits } from '../src/domain/layout.js';
 import { parseMarkdown } from '../src/domain/parse.js';
 
+const ALLOWED =
+	'section, article, aside, div, header, footer, main, nav, figure, figcaption, details, summary, address, hgroup, search';
 const IMPORTS: ScriptImport[] = [{ local: 'Icon', imported: 'default', from: './Icon.svelte' }];
 const LIMITS: LayoutLimits = { headingLevels: { min: 2, max: 3 }, imports: IMPORTS };
 const website = (): LayoutRule[] => [leadParagraph(), wrapSections({ level: 2, breakOn: ['Takeaway'] })];
@@ -28,7 +30,7 @@ function shape(nodes: readonly LayoutNode[]): unknown[] {
 
 const t = (value: string): Inline => ({ kind: 'text', value });
 const para = (line = 1, column = 1, value = 'x'): Block => ({ kind: 'paragraph', children: [t(value)], line, column });
-const heading = (level: 2 | 3, line = 1, column = 1): Block => ({ kind: 'heading', level, children: [t('h')], line, column });
+const heading = (level: 1 | 2 | 3, line = 1, column = 1): Block => ({ kind: 'heading', level, children: [t('h')], line, column });
 const comp = (name: string, line = 1, column = 1): Block => ({ kind: 'component', name, props: new Map(), children: null, line, column });
 
 describe('leadParagraph', () => {
@@ -249,7 +251,7 @@ describe('applyLayout', () => {
 
 	it('accepts nested groups, a lead in a group and the edges of the heading range', () => {
 		const lead: LayoutNode = { kind: 'lead', block: para(2) as Block & { kind: 'paragraph' }, line: 2, column: 1 };
-		const inner: LayoutNode = { kind: 'group', element: 'my-el2', children: [lead, heading(3)], line: 1, column: 1 };
+		const inner: LayoutNode = { kind: 'group', element: 'article', children: [lead, heading(3)], line: 1, column: 1 };
 		const nodes: LayoutNode[] = [{ kind: 'group', element: 'section', children: [heading(2), inner], line: 1, column: 1 }];
 		expect(applyLayout([], [() => nodes], 'post.md', LIMITS)).toEqual(nodes);
 	});
@@ -309,13 +311,30 @@ describe('applyLayout: review focus 5, each corruption names the rule', () => {
 		]);
 	});
 
-	it.each(['section onclick', 'Section', '1x', '', 'script', 'style', 'textarea', 'title', 'iframe', 'object', 'embed'])(
+	it.each([
+		'section onclick',
+		'Section',
+		'',
+		'script',
+		'style',
+		'iframe',
+		'noscript',
+		'xmp',
+		'plaintext',
+		'template',
+		'svg',
+		'math',
+		'base',
+		'meta',
+		'link',
+		'form'
+	])(
 		'rejects the group element %j',
 		(element) => {
 			expect(one({ kind: 'group', element, children: [], line: 3, column: 1 })).toEqual([
 				3,
 				1,
-				`layout rule 0: Expected a group element matching /^[a-z][a-z0-9-]*$/ other than script, style, textarea, title, iframe, object or embed, but found ${JSON.stringify(element)}.`
+				`layout rule 0: Expected a group element from ${ALLOWED}, but found ${JSON.stringify(element)}.`
 			]);
 		}
 	);
@@ -385,8 +404,8 @@ describe('applyLayout: review focus 5, each corruption names the rule', () => {
 	});
 
 	it('rejects a node holding a function or a proxy: the output is not cloneable', () => {
-		expect(one({ ...para(), handler: () => 1 })).toEqual([1, 1, 'layout rule 0: output is not cloneable']);
-		expect(fails([new Proxy(para(), {})], 1)).toEqual([1, 1, 'layout rule 1: output is not cloneable']);
+		expect(one({ ...para(), handler: () => 1 })).toEqual([1, 1, 'layout rule 0: output is too deep or not cloneable']);
+		expect(fails([new Proxy(para(), {})], 1)).toEqual([1, 1, 'layout rule 1: output is too deep or not cloneable']);
 	});
 
 	it('reads a getter once: the copy holds one value and validation sees it', () => {
@@ -396,7 +415,7 @@ describe('applyLayout: review focus 5, each corruption names the rule', () => {
 		expect(fails([flipping('script onload', 'section')])).toEqual([
 			1,
 			1,
-			'layout rule 0: Expected a group element matching /^[a-z][a-z0-9-]*$/ other than script, style, textarea, title, iframe, object or embed, but found "script onload".'
+			`layout rule 0: Expected a group element from ${ALLOWED}, but found "script onload".`
 		]);
 	});
 });
@@ -521,5 +540,162 @@ describe('applyLayout: components', () => {
 		]);
 		const node: Block = { kind: 'component', name: 'Note', props, children: [t('c')], line: 1, column: 1 };
 		expect(applyLayout([], [() => [node]], 'post.md', LIMITS)).toEqual([node]);
+	});
+});
+
+describe('wrapSections: shallower headings', () => {
+	it('closes the section at a shallower heading, which stays at top level until the next heading of the level', () => {
+		const rule = wrapSections({ level: 2 });
+		const nodes = [heading(2), para(), heading(1, 5), para(), heading(3), heading(2, 9), para()];
+		expect(shape(rule(nodes))).toEqual([{ section: ['h2', 'paragraph'] }, 'h1', 'paragraph', 'h3', { section: ['h2', 'paragraph'] }]);
+	});
+
+	it('closes at `# B` with a 1 to 6 heading range', () => {
+		const limits = { headingLevels: { min: 1, max: 6 }, imports: [] };
+		const blocks = parseMarkdown('## A\n\n# B\n\nText.', 'post.md', 1, limits);
+		expect(shape(applyLayout(blocks.blocks, website(), 'post.md', limits))).toEqual([{ section: ['h2'] }, 'h1', 'lead']);
+	});
+});
+
+describe('applyLayout: group elements', () => {
+	it('exports the allowlist', () => {
+		expect([...GROUP_ELEMENTS].join(', ')).toBe(ALLOWED);
+	});
+
+	it.each([...GROUP_ELEMENTS])('accepts the group element %s', (element) => {
+		const node: LayoutNode = { kind: 'group', element, children: [para()], line: 1, column: 1 };
+		expect(applyLayout([], [() => [node]], 'post.md', LIMITS)).toEqual([node]);
+	});
+});
+
+describe('applyLayout: cycles and depth', () => {
+	it('rejects a group that contains itself', () => {
+		const group = { kind: 'group', element: 'section', children: [] as unknown[], line: 3, column: 2 };
+		group.children.push(para(), group);
+		expect(one(group)).toEqual([3, 2, 'layout rule 0: Expected a tree, but a node contains itself.']);
+	});
+
+	it('rejects inline content, a quote and a lead that contain themselves', () => {
+		const strong = { kind: 'strong', children: [] as unknown[] };
+		strong.children.push(strong);
+		expect(one({ ...para(4, 1), children: [strong] })).toEqual([4, 1, 'layout rule 0: Expected a tree, but a node contains itself.']);
+		const quote = { kind: 'quote', children: [] as unknown[], line: 5, column: 1 };
+		quote.children.push(quote);
+		expect(one(quote)).toEqual([5, 1, 'layout rule 0: Expected a tree, but a node contains itself.']);
+		const lead: Record<string, unknown> = { kind: 'lead', line: 6, column: 1 };
+		lead.block = lead;
+		expect(one(lead)).toEqual([6, 1, 'layout rule 0: Expected a tree, but a node contains itself.']);
+	});
+
+	it('accepts one node used twice side by side, and rebuilds each use', () => {
+		const shared = para(2);
+		const out = applyLayout([], [() => [shared, { kind: 'group', element: 'div', children: [shared], line: 1, column: 1 }]], 'post.md', LIMITS);
+		expect(out).toEqual([shared, { kind: 'group', element: 'div', children: [shared], line: 1, column: 1 }]);
+		expect(out[0]).not.toBe((out[1] as { children: LayoutNode[] }).children[0]);
+	});
+
+	/** `depth` nodes nested in one another: groups around a paragraph. */
+	function nested(depth: number): LayoutNode {
+		let node: LayoutNode = { kind: 'paragraph', children: [], line: 1, column: 1 };
+		for (let k = 1; k < depth; k++) node = { kind: 'group', element: 'div', children: [node], line: 1, column: 1 };
+		return node;
+	}
+
+	it(`accepts nodes nested ${MAX_LAYOUT_DEPTH} deep and rejects one more`, () => {
+		expect(MAX_LAYOUT_DEPTH).toBe(256);
+		expect(applyLayout([], [() => [nested(256)]], 'post.md', LIMITS)).toEqual([nested(256)]);
+		expect(fails([nested(257)])).toEqual([1, 1, 'layout rule 0: Expected nodes nested at most 256 deep.']);
+	});
+
+	it('reports output too deep to copy', () => {
+		expect(fails([nested(100_000)])).toEqual([1, 1, 'layout rule 0: output is too deep or not cloneable']);
+	});
+});
+
+describe('applyLayout: a rule that throws', () => {
+	const throwing = (thrown: unknown): LayoutRule => () => {
+		throw thrown;
+	};
+
+	it('wraps an Error with the file and rule index', () => {
+		expect(() => applyLayout([], [(n) => [...n], throwing(new TypeError('boom'))], 'post.md', LIMITS)).toThrow(
+			expect.objectContaining({
+				name: 'MarkdownError',
+				file: 'post.md',
+				line: 1,
+				column: 1,
+				message: 'layout rule 1: Expected the rule to return nodes, but it threw: boom'
+			})
+		);
+	});
+
+	it('wraps a thrown value that is not an Error', () => {
+		expect(() => applyLayout([], [throwing('plain')], 'post.md', LIMITS)).toThrow(
+			'layout rule 0: Expected the rule to return nodes, but it threw: plain'
+		);
+		expect(() => applyLayout([], [throwing({ message: 'not an error' })], 'post.md', LIMITS)).toThrow(
+			'layout rule 0: Expected the rule to return nodes, but it threw: [object Object]'
+		);
+	});
+
+	it('rethrows a MarkdownError unchanged', () => {
+		const error = new MarkdownError('other.md', 7, 3, 'inner');
+		let caught: unknown;
+		try {
+			applyLayout([], [throwing(error)], 'post.md', LIMITS);
+		} catch (e) {
+			caught = e;
+		}
+		expect(caught).toBe(error);
+		expect(error.message).toBe('inner');
+	});
+});
+
+describe('applyLayout: rebuilds nodes from known fields', () => {
+	/** A copy with `extra: 'x'` on every object, including prop values inside Maps. */
+	function dirty(value: unknown): unknown {
+		if (Array.isArray(value)) return value.map(dirty);
+		if (value instanceof Map) return new Map([...value].map(([k, v]) => [k, dirty(v)]));
+		if (typeof value !== 'object' || value === null) return value;
+		return { ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, dirty(v)])), extra: 'x' };
+	}
+
+	it('drops an extra field from every node kind', () => {
+		const props = new Map<string, PropValue>([
+			['s', { kind: 'string', value: 'v', line: 1, column: 1 }],
+			['n', { kind: 'number', value: 2, line: 1, column: 1 }],
+			['b', { kind: 'boolean', value: true, line: 1, column: 1 }],
+			['i', { kind: 'identifier', name: 'Icon', line: 1, column: 1 }]
+		]);
+		const inlines: Inline[] = [
+			t('a'),
+			{ kind: 'code', value: 'c' },
+			{ kind: 'strong', children: [t('s')] },
+			{ kind: 'em', children: [t('e')] },
+			{ kind: 'link', href: '/x', children: [t('l')], line: 1, column: 1 },
+			{ kind: 'image', src: 'i.png', alt: 'i', line: 1, column: 1 }
+		];
+		const clean: LayoutNode[] = [
+			{ kind: 'lead', block: { kind: 'paragraph', children: inlines, line: 1, column: 1 }, line: 1, column: 1 },
+			{
+				kind: 'group',
+				element: 'section',
+				line: 2,
+				column: 1,
+				children: [
+					{ kind: 'heading', level: 2, children: [t('h')], line: 2, column: 1 },
+					{ kind: 'list', ordered: true, items: [[t('i')]], line: 3, column: 1 },
+					{ kind: 'quote', children: [para(4)], line: 4, column: 1 },
+					{ kind: 'codeBlock', lang: 'ts', value: 'x', line: 5, column: 1 },
+					{ kind: 'codeBlock', lang: null, value: 'y', line: 6, column: 1 },
+					{ kind: 'rule', line: 7, column: 1 },
+					{ kind: 'component', name: 'Note', props, children: [t('c')], line: 8, column: 1 },
+					{ kind: 'component', name: 'Note', props: new Map(), children: null, line: 9, column: 1 }
+				]
+			}
+		];
+		const input = dirty(clean);
+		expect(JSON.stringify(input)).toContain('"extra":"x"');
+		expect(applyLayout([], [() => input as LayoutNode[]], 'post.md', LIMITS)).toEqual(clean);
 	});
 });
