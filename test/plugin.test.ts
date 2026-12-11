@@ -244,6 +244,50 @@ describe('svelteMarkdown: the metadata module', () => {
 		});
 	});
 
+	const FORGED = {
+		message: '<metadata>:1:1: Expected the metadata id of a file matched by include: ?metadata is only for included files.',
+		id: '<metadata>',
+		loc: { file: '<metadata>', line: 1, column: 0 }
+	};
+
+	it('refuses a forged id for any file that is not an included .md file, without reading or watching it', async () => {
+		await writeFile(join(dir, 'secret.md'), '---\ntitle: Secret\n---\n');
+		await writeFile(join(dir, 'src', 'cfg.txt'), '---\npassword hunter2\n---\n');
+		await mkdir(join(dir, 'src', 'drafts'), { recursive: true });
+		await writeFile(join(dir, 'src', 'drafts', 'd.md'), '---\ntitle: Draft\n---\n');
+		const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' }, dir);
+		for (const file of [
+			join(dir, 'secret.md'),
+			join(dir, 'src', 'cfg.txt'),
+			join(dir, 'src', 'drafts', 'd.md'),
+			join(dir, 'missing', 'x.md'),
+			`${join(dir, 'src', 'a', 'post.md')}?raw.md`,
+			`${join(dir, 'src', 'a', 'post.md')}#x.md`,
+			`${join(dir, 'src', 'a', 'post')}\0.md`,
+			`\0${join(dir, 'src', 'a', 'post.md')}`
+		]) {
+			const ctx = context();
+			expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(file))), file).toEqual(FORGED);
+			expect(ctx.addWatchFile).not.toHaveBeenCalled();
+		}
+	});
+
+	it('refuses a forged id when the include predicate throws', async () => {
+		const made = plugin({
+			include: () => {
+				throw new Error('no');
+			}
+		});
+		expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(`${ROOT}/src/a.md`)))).toEqual(FORGED);
+	});
+
+	it('reads an included file only after the checks, so a missing one fails reading', async () => {
+		const made = plugin({ include: 'src/**/*.md' }, dir);
+		expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(join(dir, 'src', 'gone.md'))))).toMatchObject({
+			code: 'ENOENT'
+		});
+	});
+
 	it('loads nothing for other ids', async () => {
 		const made = plugin({ include: '**/*.md' });
 		for (const id of [`${ROOT}/a.md`, `${PREFIX}${ROOT}/a.md`, `\0other:${ROOT}/a.md.smr-metadata.js`]) {
@@ -277,6 +321,17 @@ describe('svelteMarkdown: hotUpdate', () => {
 		const moduleGraph = graph(undefined);
 		expect(hot(plugin({ include: 'src/**/*.md' }), { file }, moduleGraph)).toBeUndefined();
 		expect(moduleGraph.invalidateModule).not.toHaveBeenCalled();
+	});
+
+	it('skips a file when the include predicate throws, leaving the update alone', () => {
+		const made = plugin({
+			include: () => {
+				throw new Error('no');
+			}
+		});
+		const moduleGraph = graph(metadata);
+		expect(hot(made, { file }, moduleGraph)).toBeUndefined();
+		expect(moduleGraph.getModuleById).not.toHaveBeenCalled();
 	});
 
 	it('ignores files that are not included .md files, without calling a predicate for them', () => {

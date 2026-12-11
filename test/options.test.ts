@@ -165,9 +165,15 @@ describe('validateOptions: elements', () => {
 		expect(message(base({ elements: { paragraph: { tag: null } } }))).toBe('Expected elements.paragraph.tag to be a string, but found null.');
 	});
 
+	it.each(['lead', 'P x', 'Smr-x', ''])('rejects the element component name %j', (component) => {
+		expect(message(base({ elements: { lead: { component, from: './L.svelte' } } }))).toBe(
+			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found ${JSON.stringify(component)}.`
+		);
+	});
+
 	it('rejects a component target with a non-string name', () => {
 		expect(message(base({ elements: { lead: { component: 1, from: './L.svelte' } } }))).toBe(
-			'Expected elements.lead.component to be a string, but found 1.'
+			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found 1.`
 		);
 	});
 
@@ -292,6 +298,19 @@ describe('validateOptions: allowedSchemes and urlProps', () => {
 		const found = typeof list === 'string' ? JSON.stringify(list) : 'an array';
 		expect(message(base({ allowedSchemes: { [key]: list } }))).toBe(
 			`Expected allowedSchemes.${key} to be a list of lowercase schemes without ":", but found ${found}.`
+		);
+	});
+
+	it.each([
+		['link', 'javascript'],
+		['link', 'VBScript'],
+		['image', 'data'],
+		['image', 'file'],
+		['link', 'blob'],
+		['image', 'JAVASCRIPT']
+	])('refuses the unsafe scheme allowedSchemes.%s %j', (key, scheme) => {
+		expect(message(base({ allowedSchemes: { [key]: ['https', scheme] } }))).toBe(
+			`Expected allowedSchemes.${key} to leave out javascript, vbscript, data, file and blob, but found ${JSON.stringify(scheme)}.`
 		);
 	});
 

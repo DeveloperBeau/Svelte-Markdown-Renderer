@@ -81,6 +81,9 @@ const INVALID: readonly [string, unknown][] = [
 	['headingLevels', { min: 2, max: 7 }],
 	['allowedSchemes', { link: ['javascript:'] }],
 	['allowedSchemes', { image: ['Data'] }],
+	['allowedSchemes', { link: ['https', 'javascript'] }],
+	['allowedSchemes', { image: ['data'] }],
+	['elements', { lead: { component: 'lead', from: './L.svelte' } }],
 	['urlProps', ['on:click']],
 	['unknown', true]
 ];

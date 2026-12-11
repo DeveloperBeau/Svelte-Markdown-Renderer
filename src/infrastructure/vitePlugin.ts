@@ -28,6 +28,9 @@ const MD = /\.md$/;
 const NOT_INCLUDED =
 	'Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.';
 
+/** The one error for a metadata id that is not an included `.md` file, so it reveals nothing about the path. */
+const FORGED = 'Expected the metadata id of a file matched by include: ?metadata is only for included files.';
+
 type Matcher = (id: string) => boolean;
 type ErrorContext = { error(error: Rollup.RollupError): never };
 
@@ -89,6 +92,15 @@ function matcher<T>({ include, exclude }: MarkdownOptions<T>, root: string): Mat
 export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 	validateOptions(options);
 	let matches = matcher(options, process.cwd());
+	/** A plain `.md` path that include matches; false, never a throw, when the include predicate throws. */
+	const included = (file: string): boolean => {
+		if (!isMarkdownFile(file) || file.includes('#') || file.includes('\0')) return false;
+		try {
+			return matches(file);
+		} catch {
+			return false;
+		}
+	};
 	return {
 		name: NAME,
 		enforce: 'pre',
@@ -115,6 +127,9 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			async handler(id) {
 				if (!id.startsWith(METADATA_PREFIX) || !id.endsWith(METADATA_SUFFIX)) return null;
 				const file = id.slice(METADATA_PREFIX.length, -METADATA_SUFFIX.length);
+				// Vite serves \0 ids over HTTP at /@id/__x00__..., so this id may be forged: the file is read only when it
+				// is an included .md file, and every other id gets one fixed error that says nothing about the path.
+				if (!included(file)) rethrow(this, new MarkdownError('<metadata>', 1, 1, FORGED), '<metadata>', null);
 				const source = await readFile(file, 'utf8');
 				this.addWatchFile(file);
 				try {
@@ -137,7 +152,8 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			}
 		},
 		hotUpdate({ file, modules, timestamp }) {
-			if (!isMarkdownFile(file) || !matches(file)) return;
+			// A predicate that throws is reported when the page is next compiled; the update is left alone here.
+			if (!included(file)) return;
 			const graph = this.environment.moduleGraph;
 			const metadata = graph.getModuleById(metadataId(file));
 			if (metadata === undefined) return;

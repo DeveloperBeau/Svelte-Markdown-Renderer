@@ -99,8 +99,8 @@ describe('compileMarkdown: success', () => {
 		const link = { ...OPTIONS, allowedSchemes: { link: ['ftp'] } };
 		expect(() => compileMarkdown('[a](ftp://x) ![i](https://x)', FILE, link)).not.toThrow();
 		expect(thrown(() => compileMarkdown('[a](https://x)', FILE, link))).toBeInstanceOf(MarkdownError);
-		const image = { ...OPTIONS, allowedSchemes: { image: ['data'] } };
-		expect(() => compileMarkdown('[a](https://x) ![i](data:x)', FILE, image)).not.toThrow();
+		const image = { ...OPTIONS, allowedSchemes: { image: ['ipfs'] } };
+		expect(() => compileMarkdown('[a](https://x) ![i](ipfs:x)', FILE, image)).not.toThrow();
 		expect(thrown(() => compileMarkdown('![i](https://x)', FILE, image))).toBeInstanceOf(MarkdownError);
 	});
 

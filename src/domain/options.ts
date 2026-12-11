@@ -74,6 +74,8 @@ const KEYS = [
 	'urlProps'
 ];
 const SCHEME = /^[a-z][a-z0-9+.-]*$/;
+/** Schemes that run code or read local data, which `allowedSchemes` may never allow, in any case. */
+const UNSAFE_SCHEMES: ReadonlySet<string> = new Set(['javascript', 'vbscript', 'data', 'file', 'blob']);
 
 /** An object read as plain key-value data. */
 type Entries = Record<string, unknown>;
@@ -138,8 +140,8 @@ function checkElements(elements: unknown): void {
 				fail(`Expected the tag for ${kind} to be one of ${[...tags].join(', ')}, but found ${JSON.stringify(tag)}.`);
 			}
 		} else {
-			if (typeof target.component !== 'string') {
-				fail(`Expected ${where}.component to be a string, but found ${describe(target.component)}.`);
+			if (typeof target.component !== 'string' || !COMPONENT.test(target.component)) {
+				fail(`Expected ${where}.component to be a name matching ${COMPONENT}, but found ${describe(target.component)}.`);
 			}
 			checkImport(where, target);
 		}
@@ -159,6 +161,10 @@ function checkSchemes(schemes: unknown): void {
 	if (!isObject(schemes)) fail(`Expected allowedSchemes to be { link?, image? }, but found ${describe(schemes)}.`);
 	for (const key of ['link', 'image']) {
 		const list = schemes[key];
+		const unsafe = Array.isArray(list) ? list.find((entry) => typeof entry === 'string' && UNSAFE_SCHEMES.has(entry.toLowerCase())) : undefined;
+		if (unsafe !== undefined) {
+			fail(`Expected allowedSchemes.${key} to leave out javascript, vbscript, data, file and blob, but found ${JSON.stringify(unsafe)}.`);
+		}
 		if (list !== undefined && !isList(list, (entry) => typeof entry === 'string' && SCHEME.test(entry))) {
 			fail(`Expected allowedSchemes.${key} to be a list of lowercase schemes without ":", but found ${describe(list)}.`);
 		}
