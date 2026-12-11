@@ -116,6 +116,39 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'parent segment in a package subpath', source: script("import a from 'pkg/../../x.js';"), line: 1, column: 15, at: "'pkg/" }
 ];
 
+/** URLs every link, image and URL prop must reject: unsafe schemes in any case, behind controls or split by them. */
+export const UNSAFE_URLS: readonly string[] = [
+	'javascript:alert(1)',
+	'JavaScript:alert(1)',
+	'VBScript:msgbox(1)',
+	'DATA:text/html,x',
+	' javascript:alert(1)',
+	'\x01javascript:alert(1)',
+	'java\tscript:alert(1)',
+	'jav\nascript:alert(1)'
+];
+
+/**
+ * Constructs that parse but that rendering must reject, in the same shape as `INJECTIONS`: unsafe URLs in links,
+ * images and URL props, and URL props that are not strings. The component name is one the generator uses.
+ */
+export const RENDER_INJECTIONS: readonly Injection[] = [
+	{ name: 'javascript: link', source: 'see [a](javascript:alert(1))', line: 0, column: 5, at: '[a]' },
+	{ name: 'mixed-case vbscript: link', source: 'a [b *c*](VbScript:x) d', line: 0, column: 3, at: '[b' },
+	{ name: 'data: image', source: '![x](DATA:text/html,x)', line: 0, column: 1, at: '![x]' },
+	{ name: 'mailto: image', source: 'see ![x](mailto:a@b.c)', line: 0, column: 5, at: '![x]' },
+	{ name: 'image inside a link', source: '[a ![i](javascript:x)](/ok)', line: 0, column: 4, at: '![i]' },
+	{ name: 'unsafe link in a list', source: 'intro\n- a [b](javascript:x)', line: 1, column: 5, at: '[b]' },
+	{ name: 'unsafe link in a heading', source: '## a [b](javascript:x)', line: 0, column: 6, at: '[b]' },
+	{ name: 'unsafe link in a quote', source: '> a [b](javascript:x)', line: 0, column: 5, at: '[b]' },
+	{ name: 'unsafe link in component children', source: '<Note>a [b](javascript:x)</Note>', line: 0, column: 9, at: '[b]' },
+	{ name: 'javascript: href prop', source: '<Note href="javascript:x" />', line: 0, column: 12, at: '"javascript' },
+	{ name: 'data: src prop', source: "<Note src='data:x' />", line: 0, column: 11, at: "'data:" },
+	{ name: 'mailto: src prop', source: '<Note\n\tsrc="mailto:a@b.c" />', line: 1, column: 6, at: '"mailto:' },
+	{ name: 'number href prop', source: '<Note href={1} />', line: 0, column: 12, at: '{1}' },
+	{ name: 'boolean src prop', source: '<Note src />', line: 0, column: 7, at: 'src' }
+];
+
 export type Wrapped = { source: string; eol: '\n' | '\r\n'; bom: boolean };
 
 /** Rewrites LF source the way a file may arrive: with CRLF line ends, a leading BOM, both or neither. */

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Block, Inline } from '../../src/entities/tree.js';
 import { parseMarkdown } from '../../src/domain/parse.js';
 import { blockText, collapse, inlineText, validDocument, withInjection } from './generate.js';
-import { INJECTIONS, wrap } from './injections.js';
+import { INJECTIONS, RENDER_INJECTIONS, UNSAFE_URLS, wrap } from './injections.js';
 import { FIXED_SEEDS, prng, type Random } from './prng.js';
 import { between, int, oneIn, some } from './rng.js';
 
@@ -411,6 +411,57 @@ describe('withInjection', () => {
 			expect(row.slice(entry.column - 1).startsWith(entry.at), entry.name).toBe(true);
 		}
 		expect(INJECTIONS.filter((entry) => entry.atEnd === true).map((entry) => entry.name)).toEqual(['unclosed fence']);
+	});
+});
+
+describe('RENDER_INJECTIONS', () => {
+	it('lists every render injection by name', () => {
+		expect(RENDER_INJECTIONS.map((entry) => entry.name)).toEqual([
+			'javascript: link',
+			'mixed-case vbscript: link',
+			'data: image',
+			'mailto: image',
+			'image inside a link',
+			'unsafe link in a list',
+			'unsafe link in a heading',
+			'unsafe link in a quote',
+			'unsafe link in component children',
+			'javascript: href prop',
+			'data: src prop',
+			'mailto: src prop',
+			'number href prop',
+			'boolean src prop'
+		]);
+	});
+
+	it('states positions inside their source, and none goes last', () => {
+		for (const entry of RENDER_INJECTIONS) {
+			const row = entry.source.split('\n')[entry.line] as string;
+			expect(row.slice(entry.column - 1).startsWith(entry.at), entry.name).toBe(true);
+			expect(entry.at, entry.name).not.toBe('');
+			expect(entry.atEnd, entry.name).toBeUndefined();
+		}
+	});
+
+	it('parses: each one is for the renderer to reject', () => {
+		for (const entry of RENDER_INJECTIONS) {
+			expect(() => parseMarkdown(entry.source, 'f.md', 1), entry.name).not.toThrow();
+		}
+	});
+});
+
+describe('UNSAFE_URLS', () => {
+	it('lists the Review Focus 3 cases', () => {
+		expect(UNSAFE_URLS).toEqual([
+			'javascript:alert(1)',
+			'JavaScript:alert(1)',
+			'VBScript:msgbox(1)',
+			'DATA:text/html,x',
+			' javascript:alert(1)',
+			'\x01javascript:alert(1)',
+			'java\tscript:alert(1)',
+			'jav\nascript:alert(1)'
+		]);
 	});
 });
 

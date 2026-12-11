@@ -1,0 +1,121 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { cleanupRenders, fixture, fixtureFile, renderFolders, renderGenerated, TMP_ROOT, useRenderCleanup } from './renderGenerated.js';
+
+useRenderCleanup();
+
+const PASS = '<script>\n\tlet { children } = $props();\n</script>\n\n{@render children?.()}\n';
+/** A source no earlier run has cached, so each test starts from a miss. */
+const fresh = (body = PASS) => `${body}<!-- ${randomUUID()} -->\n`;
+
+/** Fixture folders these tests made, removed at the end since their sources are never used again. */
+const made = new Set<string>();
+const track = (from: string): string => {
+	made.add(dirname(fixtureFile(from)));
+	return from;
+};
+afterAll(() => {
+	for (const folder of made) rmSync(folder, { recursive: true, force: true });
+});
+
+describe('TMP_ROOT', () => {
+	it('is the gitignored test/.tmp folder', () => {
+		const here = dirname(fileURLToPath(import.meta.url));
+		expect(TMP_ROOT).toBe(join(here, '..', '.tmp'));
+	});
+});
+
+describe('fixture', () => {
+	it('compiles a component once and returns a relative path from a render folder to it', async () => {
+		const from = track(await fixture('Miss', fresh()));
+		expect(from).toMatch(/^\.\.\/fixtures\/[0-9a-f]{16}\/Miss\.svelte\.js$/);
+		const file = fixtureFile(from);
+		expect(relative(TMP_ROOT, file).split(sep)[0]).toBe('fixtures');
+		expect(readFileSync(file, 'utf8')).toContain("from 'svelte/internal/server'");
+	});
+
+	it('returns the same file on a cache hit without writing it again', async () => {
+		const source = fresh();
+		const from = track(await fixture('Hit', source));
+		writeFileSync(fixtureFile(from), 'export default "marker";');
+		expect(await fixture('Hit', source)).toBe(from);
+		expect(readFileSync(fixtureFile(from), 'utf8')).toBe('export default "marker";');
+	});
+
+	it('writes a new file on a cache miss: another source or another name', async () => {
+		const source = fresh();
+		const a = track(await fixture('Same', source));
+		const b = track(await fixture('Same', fresh()));
+		const c = track(await fixture('Other', source));
+		expect(new Set([a, b, c]).size).toBe(3);
+		for (const from of [a, b, c]) expect(existsSync(fixtureFile(from))).toBe(true);
+	});
+
+	it('is safe under concurrent writes: one final file and no temp files left', async () => {
+		const source = fresh();
+		const all = await Promise.all(Array.from({ length: 6 }, () => fixture('Busy', source)));
+		expect(new Set(all.map(track)).size).toBe(1);
+		const file = fixtureFile(all[0] as string);
+		expect(readdirSync(dirname(file))).toEqual(['Busy.svelte.js']);
+		expect(readFileSync(file, 'utf8')).toContain('export default function Busy');
+	});
+
+	it('rejects a component that compiles with warnings', async () => {
+		await expect(fixture('Warns', fresh('<script>\n\tlet { children } = $props();\n</script>\n\n<img src="x" />\n'))).rejects.toThrow(
+			/^Fixture Warns compiled with warnings: a11y_missing_attribute$/
+		);
+	});
+
+	it('rejects a component that does not compile in runes mode', async () => {
+		await expect(fixture('Legacy', fresh('<script>\n\texport let a = 1;\n</script>\n\n{a}\n'))).rejects.toThrow(
+			'Fixture Legacy did not compile in runes mode.'
+		);
+	});
+});
+
+let lastFolders: string[] = [];
+
+describe('renderGenerated', () => {
+	it('compiles, writes, imports and renders each document, in order', async () => {
+		const child = track(await fixture('Child', fresh()));
+		const docs = [
+			`<script module>\n\texport const metadata = { a: 1 };\n</script>\n<script>\n\timport C from ${JSON.stringify(child)};\n</script>\n<p><C>{"x"}</C></p>\n`,
+			'<svelte:options runes={true} />\n<p>{"y"}</p>\n'
+		];
+		const [first, second] = await renderGenerated(docs);
+		expect(first).toMatchObject({ body: '<!--[--><p><!---->x<!----><!----></p><!--]-->', warnings: [], metadata: { a: 1 } });
+		expect(first?.runes).toBe(false);
+		expect(second).toMatchObject({ body: expect.stringContaining('<p>y</p>'), warnings: [], runes: true, metadata: undefined });
+		lastFolders = renderFolders();
+		expect(lastFolders).toHaveLength(1);
+		const folder = lastFolders[0] as string;
+		expect(relative(TMP_ROOT, folder)).toMatch(/^render-/);
+		expect(readdirSync(folder).sort()).toEqual(['Doc0.svelte.js', 'Doc1.svelte.js']);
+	});
+
+	it('removed the folder of the previous test after it ran', () => {
+		expect(lastFolders).toHaveLength(1);
+		expect(existsSync(lastFolders[0] as string)).toBe(false);
+		expect(renderFolders()).toEqual([]);
+	});
+
+	it('reports compile warnings of a generated document instead of failing', async () => {
+		const [result] = await renderGenerated(['<svelte:options runes={true} />\n<img src="x" />\n']);
+		expect(result?.warnings).toEqual(['a11y_missing_attribute']);
+	});
+
+	it('uses one folder per call', async () => {
+		await renderGenerated(['<p>a</p>']);
+		await renderGenerated(['<p>b</p>']);
+		expect(new Set(renderFolders()).size).toBe(2);
+		await cleanupRenders();
+		expect(renderFolders()).toEqual([]);
+	});
+});
