@@ -122,7 +122,9 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 				const under = pick(next, [ROOT, `${ROOT}/src/posts`, `${ROOT}/src/posts/drafts`, `${ROOT}/src`, '/etc', '/other/src/posts']);
 				const base = path(next, under).replace(/\//g, () => (oneIn(next, 4) ? pick(next, SLASHES) : '/'));
 				const trick = pick(next, TRICKS);
-				const file = oneIn(next, 3) ? base.slice(0, -'.md'.length) + trick : base + trick;
+				const forged = oneIn(next, 3) ? base.slice(0, -'.md'.length) + trick : base + trick;
+				// One in four is a plain post path, so included ids are drawn often enough to be checked too.
+				const file = oneIn(next, 4) ? path(next, `${ROOT}/src/posts`) : forged;
 				ids.push({ file, included: oracle(file) });
 			});
 			for (const { file, included } of ids) {
@@ -134,8 +136,8 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 					error = caught;
 				}
 				drawn[included ? 'included' : 'refused']++;
-				// An unnormalised path that a plain regex over posts/ would accept: the doubled-slash exclude bypass shape.
-				if (posix.normalize(file) !== file && /^\/proj\/src\/+posts\/.*\.md$/.test(file)) drawn.unnormalised++;
+				// An unnormalised path under src/posts (the doubled-slash exclude bypass shape), which must still be refused.
+				if (posix.normalize(file) !== file && /\/posts\/.*\.md$/.test(file) && !/[?#\0]/.test(file)) drawn.unnormalised++;
 				expect(reads, file).toEqual(included ? [file] : []);
 				if (!included) expect(error, file).toMatchObject({ id: '<metadata>' });
 			}
