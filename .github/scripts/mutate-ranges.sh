@@ -3,11 +3,9 @@
 # Stryker mutate ranges (path:start-end), comma-separated. Pure deletions add
 # no range. Usage: mutate-ranges.sh <base-sha>
 #
-# Which files count is read from .github/mutate-paths.txt, one pattern per
-# line. `*` matches any characters, including `/`. A line starting with `:!`
-# removes the files it matches. Lines apply in order and the last match wins,
-# so a later plain line re-includes a file an earlier `:!` line removed.
-# test/gateGlobs.test.ts checks this list against stryker.config.json.
+# Which files count is read from .github/mutate-paths.txt; the format is
+# described in its header. test/gateGlobs.test.ts checks it against
+# stryker.config.json.
 #
 # A base that is all zeros (a branch's first push) or missing from history
 # falls back to the first parent of HEAD. Prints nothing when no file is in
@@ -25,10 +23,10 @@ git -c core.quotePath=false diff -U0 --diff-filter=AMR "$base"...HEAD \
   | awk -v rules="$paths" '
       BEGIN {
         while ((getline line < rules) > 0) {
-          if (line == "") continue
-          neg[++n] = (substr(line, 1, 2) == ":!")
-          if (neg[n]) line = substr(line, 3)
-          gsub(/\./, "\\.", line)
+          if (line == "" || substr(line, 1, 1) == "#") continue
+          neg[++n] = (substr(line, 1, 1) == "!")
+          if (neg[n]) line = substr(line, 2)
+          gsub(/[][\\.^$+?(){}|]/, "\\\\&", line)
           gsub(/\*/, ".*", line)
           pat[n] = "^" line "$"
         }

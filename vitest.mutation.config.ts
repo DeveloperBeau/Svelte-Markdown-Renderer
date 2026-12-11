@@ -1,10 +1,9 @@
 import { defineConfig } from 'vitest/config';
 
-process.env.FUZZ_FIXED_ONLY = '1';
-
 export default defineConfig({
 	test: {
 		passWithNoTests: true,
+		env: { FUZZ_FIXED_ONLY: '1' },
 		include: ['test/**/*.test.ts'],
 		exclude: [
 			'**/node_modules/**',

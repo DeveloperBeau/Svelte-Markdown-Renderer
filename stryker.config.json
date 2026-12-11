@@ -8,8 +8,8 @@
 	"coverageAnalysis": "perTest",
 	"mutate": [
 		"src/**/*.ts",
-		"test/helpers/*.ts",
-		"test/fuzz/*.ts",
+		"test/helpers/**/*.ts",
+		"test/fuzz/**/*.ts",
 		"!src/entities/**",
 		"src/entities/MarkdownError.ts",
 		"!**/*.d.ts",

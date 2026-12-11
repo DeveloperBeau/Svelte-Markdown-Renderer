@@ -17,27 +17,36 @@ function listFiles(dir: string): string[] {
 		.map((e) => relative(root, join(e.parentPath, e.name)).split('\\').join('/'));
 }
 
-/** `*` and `**` cross `/`, and `**` followed by `/` also matches no directory at all. */
-function toRegex(pattern: string): RegExp {
-	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\0').replace(/\*+/g, '.*').replace(/\0/g, '(.*/)?');
-	return new RegExp(`^${escaped}$`);
+type Style = 'git' | 'minimatch';
+
+/**
+ * git style (mutate-paths.txt): `*` matches anything, including `/`.
+ * minimatch style (Stryker): `*` stops at `/`, `**` crosses it, and `**` followed by `/` may match no directory.
+ */
+function toRegex(pattern: string, style: Style): RegExp {
+	const body = pattern.replace(/\*\*\/|\*+|[.+?^${}()|[\]\\]/g, (token) => {
+		if (token === '**/') return style === 'git' ? '.*/' : '(?:.*/)?';
+		if (token.startsWith('*')) return style === 'git' || token.length > 1 ? '.*' : '[^/]*';
+		return `\\${token}`;
+	});
+	return new RegExp(`^${body}$`);
 }
 
-/** Ordered include and exclude rules; the last rule that matches decides. */
-function selects(rules: string[], file: string, excludePrefix: string): boolean {
+/** Ordered include and exclude rules; a rule starting with `!` excludes, and the last rule that matches decides. */
+function selects(rules: string[], file: string, style: Style): boolean {
 	let selected = false;
 	for (const rule of rules) {
-		const negated = rule.startsWith(excludePrefix);
-		if (toRegex(negated ? rule.slice(excludePrefix.length) : rule).test(file)) selected = !negated;
+		const negated = rule.startsWith('!');
+		if (toRegex(negated ? rule.slice(1) : rule, style).test(file)) selected = !negated;
 	}
 	return selected;
 }
 
-const pathRules = (text: string) => text.split('\n').filter((l) => l !== '');
+const pathRules = (text: string) => text.split('\n').filter((l) => l !== '' && !l.startsWith('#'));
 const strykerRules = (config: { mutate: string[] }) => config.mutate;
 
 function disagreements(paths: string[], stryker: string[], universe: string[]): string[] {
-	return universe.filter((f) => selects(paths, f, ':!') !== selects(stryker, f, '!'));
+	return universe.filter((f) => selects(paths, f, 'git') !== selects(stryker, f, 'minimatch'));
 }
 
 /** True when the source holds only type declarations, so it emits no runtime code. */
@@ -51,14 +60,17 @@ const SYNTHETIC = [
 	'src/compiler.ts',
 	'src/domain/parse.ts',
 	'src/domain/deep/more.ts',
+	'src/infrastructure/deep/er/more.ts',
 	'src/domain/types.d.ts',
 	'src/domain/parse.test.ts',
 	'src/infrastructure/vitePlugin.ts',
 	'src/entities/types.ts',
 	'src/entities/MarkdownError.ts',
 	'test/helpers/ringCheck.ts',
+	'test/helpers/deep/nested.ts',
 	'test/helpers/extra.test.ts',
 	'test/fuzz/prng.ts',
+	'test/fuzz/deep/nested.ts',
 	'test/fuzz/prng.test.ts',
 	'test/architecture.test.ts',
 	'test/setup/buildDist.ts',
@@ -80,31 +92,37 @@ describe('mutation gate globs', () => {
 			(f) => f.endsWith('.ts') && !f.endsWith('.d.ts')
 		);
 		for (const file of [...real, 'src/domain/new.ts', 'src/domain/deep/new.ts', 'src/infrastructure/new.ts']) {
-			expect(selects(paths, file, ':!'), `paths: ${file}`).toBe(true);
-			expect(selects(strykerRules(stryker), file, '!'), `stryker: ${file}`).toBe(true);
+			expect(selects(paths, file, 'git'), `paths: ${file}`).toBe(true);
+			expect(selects(strykerRules(stryker), file, 'minimatch'), `stryker: ${file}`).toBe(true);
 		}
 	});
 
 	it('covers the test helpers and fuzz modules', () => {
-		for (const file of ['test/helpers/ringCheck.ts', 'test/fuzz/prng.ts']) {
-			expect(selects(paths, file, ':!')).toBe(true);
-			expect(selects(strykerRules(stryker), file, '!')).toBe(true);
+		for (const file of [
+			'test/helpers/ringCheck.ts',
+			'test/helpers/deep/nested.ts',
+			'test/fuzz/prng.ts',
+			'test/fuzz/deep/nested.ts'
+		]) {
+			expect(selects(paths, file, 'git')).toBe(true);
+			expect(selects(strykerRules(stryker), file, 'minimatch')).toBe(true);
 		}
 	});
 
 	it('mutates MarkdownError.ts and no other entities file', () => {
-		for (const [rules, prefix] of [
-			[paths, ':!'],
-			[strykerRules(stryker), '!']
+		for (const [rules, style] of [
+			[paths, 'git'],
+			[strykerRules(stryker), 'minimatch']
 		] as const) {
-			expect(selects([...rules], 'src/entities/MarkdownError.ts', prefix)).toBe(true);
-			expect(selects([...rules], 'src/entities/types.ts', prefix)).toBe(false);
+			expect(selects(rules, 'src/entities/MarkdownError.ts', style)).toBe(true);
+			expect(selects(rules, 'src/entities/types.ts', style)).toBe(false);
+			expect(selects(rules, 'src/entities/deep/types.ts', style)).toBe(false);
 		}
 	});
 
 	it('never mutates a test file or a declaration file', () => {
-		const mutated = (rules: string[], prefix: string) => universe.filter((f) => selects(rules, f, prefix));
-		for (const list of [mutated(paths, ':!'), mutated(strykerRules(stryker), '!')]) {
+		const mutated = (rules: string[], style: Style) => universe.filter((f) => selects(rules, f, style));
+		for (const list of [mutated(paths, 'git'), mutated(strykerRules(stryker), 'minimatch')]) {
 			expect(list.filter((f) => f.endsWith('.test.ts') || f.endsWith('.d.ts'))).toEqual([]);
 		}
 	});
@@ -121,34 +139,61 @@ describe('mutation gate globs', () => {
 		for (const glob of ['**/*.fuzz.render.test.ts', '**/*.integration.test.ts', '**/*.perf.test.ts']) {
 			expect(config).toContain(`'${glob}'`);
 		}
-		expect(config).toContain("process.env.FUZZ_FIXED_ONLY = '1'");
+		expect(config).toContain("env: { FUZZ_FIXED_ONLY: '1' }");
 	});
 });
 
 describe('mutation gate globs: the checks themselves', () => {
 	it('detects a file one list selects and the other does not', () => {
-		expect(disagreements(paths, ['src/domain/*.ts'], ['src/index.ts', 'src/domain/a.ts'])).toEqual(['src/index.ts']);
 		expect(disagreements(['src/*.ts'], ['src/domain/*.ts'], ['src/index.ts', 'src/domain/a.ts'])).toEqual([
 			'src/index.ts'
 		]);
+		expect(disagreements(['src/domain/*.ts'], ['src/*.ts'], ['src/index.ts', 'src/domain/a.ts'])).toEqual([
+			'src/index.ts',
+			'src/domain/a.ts'
+		]);
+		expect(disagreements(['src/*.ts'], ['src/*.ts'], ['src/index.ts'])).toEqual([]);
+	});
+
+	it('catches a Stryker list that uses a single star where nested files exist', () => {
+		const nested = ['test/helpers/deep/nested.ts'];
+		expect(disagreements(['test/helpers/*.ts'], ['test/helpers/*.ts'], nested)).toEqual(nested);
+		expect(disagreements(['test/helpers/*.ts'], ['test/helpers/**/*.ts'], nested)).toEqual([]);
 	});
 
 	it('applies rules in order with the last match winning', () => {
-		const rules = ['src/*.ts', ':!src/entities/*.ts', 'src/entities/MarkdownError.ts', ':!*.test.ts'];
-		expect(selects(rules, 'src/entities/MarkdownError.ts', ':!')).toBe(true);
-		expect(selects(rules, 'src/entities/t.ts', ':!')).toBe(false);
-		expect(selects(rules, 'src/domain/a.test.ts', ':!')).toBe(false);
-		expect(selects(rules, 'test/a.ts', ':!')).toBe(false);
+		const rules = ['src/*.ts', '!src/entities/*.ts', 'src/entities/MarkdownError.ts', '!*.test.ts'];
+		expect(selects(rules, 'src/entities/MarkdownError.ts', 'git')).toBe(true);
+		expect(selects(rules, 'src/entities/t.ts', 'git')).toBe(false);
+		expect(selects(rules, 'src/domain/a.test.ts', 'git')).toBe(false);
+		expect(selects(rules, 'test/a.ts', 'git')).toBe(false);
 	});
 
-	it('treats dots literally and anchors the pattern', () => {
-		expect(toRegex('a.ts').test('abts')).toBe(false);
-		expect(toRegex('a.ts').test('xa.ts')).toBe(false);
-		expect(toRegex('a.ts').test('a.tsx')).toBe(false);
-		expect(toRegex('src/*.ts').test('src/a/b.ts')).toBe(true);
-		expect(toRegex('src/**/*.ts').test('src/b.ts')).toBe(true);
-		expect(toRegex('src/**/*.ts').test('src/a/b.ts')).toBe(true);
-		expect(toRegex('src/**/*.ts').test('srcb.ts')).toBe(false);
+	it('ignores blank lines and comments in mutate-paths.txt', () => {
+		expect(pathRules('# note\n\nsrc/*.ts\n!*.d.ts\n')).toEqual(['src/*.ts', '!*.d.ts']);
+	});
+
+	it('treats dots and other regex characters literally and anchors the pattern', () => {
+		for (const style of ['git', 'minimatch'] as const) {
+			expect(toRegex('a.ts', style).test('abts')).toBe(false);
+			expect(toRegex('a.ts', style).test('xa.ts')).toBe(false);
+			expect(toRegex('a.ts', style).test('a.tsx')).toBe(false);
+			expect(toRegex('a+b.ts', style).test('a+b.ts')).toBe(true);
+			expect(toRegex('a+b.ts', style).test('aab.ts')).toBe(false);
+			expect(toRegex('(a)[b]{c}|d^$?.ts', style).test('(a)[b]{c}|d^$?.ts')).toBe(true);
+			expect(toRegex('a\\b.ts', style).test('a\\b.ts')).toBe(true);
+		}
+	});
+
+	it('models * as crossing / in git style only', () => {
+		expect(toRegex('src/*.ts', 'git').test('src/a/b.ts')).toBe(true);
+		expect(toRegex('src/*.ts', 'minimatch').test('src/a/b.ts')).toBe(false);
+		expect(toRegex('src/*.ts', 'minimatch').test('src/b.ts')).toBe(true);
+		expect(toRegex('src/**', 'minimatch').test('src/a/b.ts')).toBe(true);
+		expect(toRegex('src/**/*.ts', 'minimatch').test('src/b.ts')).toBe(true);
+		expect(toRegex('src/**/*.ts', 'minimatch').test('src/a/b/c.ts')).toBe(true);
+		expect(toRegex('src/**/*.ts', 'minimatch').test('srcb.ts')).toBe(false);
+		expect(toRegex('src/**/*.ts', 'git').test('src/a/b.ts')).toBe(true);
 	});
 
 	it('classifies type-only sources', () => {
