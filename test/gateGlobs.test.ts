@@ -134,12 +134,22 @@ describe('mutation gate globs', () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it('excludes the render fuzz, integration and perf tests from the mutation run', () => {
+	it('excludes the render fuzz, integration, type and perf tests from the mutation run', () => {
 		const config = read('vitest.mutation.config.ts');
-		for (const glob of ['**/*.fuzz.render.test.ts', '**/*.integration.test.ts', '**/*.perf.test.ts']) {
+		for (const glob of ['**/*.fuzz.render.test.ts', '**/*.integration.test.ts', '**/*.test-d.ts', '**/*.perf.test.ts']) {
 			expect(config).toContain(`'${glob}'`);
 		}
 		expect(config).toContain("env: { FUZZ_FIXED_ONLY: '1' }");
+		expect(config).not.toContain('typecheck');
+	});
+
+	it('type-checks the test-d files only in the integration project, after its dist build', () => {
+		const config = read('vitest.config.ts');
+		expect(config).toContain("typecheck: { enabled: true, include: ['test/**/*.test-d.ts']");
+		const integration = config.slice(config.indexOf("name: 'integration'"));
+		expect(integration).toContain("globalSetup: ['test/setup/buildDist.ts']");
+		expect(integration).toContain('typecheck:');
+		expect(config.slice(0, config.indexOf("name: 'integration'"))).not.toContain('typecheck');
 	});
 });
 
