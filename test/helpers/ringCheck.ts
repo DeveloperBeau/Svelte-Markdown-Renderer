@@ -1,0 +1,114 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { dirname, join } from 'node:path/posix';
+
+/** Ring ranks: a file may import its own ring or a lower one, never a higher one. */
+export const RANKS = { entities: 0, domain: 1, infrastructure: 2, composition: 3 } as const;
+export type Ring = keyof typeof RANKS;
+
+export type Rule = 'outward-import' | 'no-ring' | 'dynamic-import' | 'runtime-import' | 'reach';
+export interface Violation {
+	file: string;
+	rule: Rule;
+	detail: string;
+}
+
+/** Source text by repo-relative posix path. */
+export type Files = Record<string, string>;
+
+const COMPOSITION = ['src/index.ts', 'src/compiler.ts', 'src/frontmatter.ts'];
+const VITE_FILE = 'src/infrastructure/vitePlugin.ts';
+const SCRIPT_FILE = 'src/domain/script.ts';
+const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+const IMPORT = /\b(?:import|export)\s+(type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+const DYNAMIC = /\bimport\s*\(/g;
+
+export function ringOf(path: string): Ring | undefined {
+	if (COMPOSITION.includes(path)) return 'composition';
+	const match = /^src\/(entities|domain|infrastructure)\//.exec(path);
+	return match ? (match[1] as Ring) : undefined;
+}
+
+interface Import {
+	spec: string;
+	typeOnly: boolean;
+}
+
+function stripComments(source: string): string {
+	return source.replace(COMMENTS, '');
+}
+
+function importsOf(source: string): Import[] {
+	return [...stripComments(source).matchAll(IMPORT)].map((m) => ({ spec: m[2] as string, typeOnly: m[1] !== undefined }));
+}
+
+function resolve(from: string, spec: string): string {
+	return join(dirname(from), spec).replace(/\.js$/, '') + '.ts';
+}
+
+function isRelative(spec: string): boolean {
+	return spec.startsWith('.');
+}
+
+function isPackage(spec: string, name: string): boolean {
+	return spec === name || spec.startsWith(`${name}/`);
+}
+
+/** Files that may import `spec` at runtime. */
+function runtimeAllowed(file: string, spec: string): boolean {
+	return (file === VITE_FILE && spec === 'vite') || (file === SCRIPT_FILE && spec === 'svelte/compiler');
+}
+
+function reachRule(root: string, files: Files, forbidden: (spec: string, target: string) => boolean): Violation[] {
+	const found: Violation[] = [];
+	const seen = new Set<string>();
+	const queue = root in files ? [root] : [];
+	for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+		if (seen.has(file)) continue;
+		seen.add(file);
+		for (const { spec, typeOnly } of importsOf(files[file] as string)) {
+			if (typeOnly) continue;
+			const target = isRelative(spec) ? resolve(file, spec) : spec;
+			if (forbidden(spec, target)) found.push({ file, rule: 'reach', detail: `${root} reaches ${target}` });
+			else if (target in files) queue.push(target);
+		}
+	}
+	return found;
+}
+
+export function checkRings(files: Files): Violation[] {
+	const violations: Violation[] = [];
+	for (const [file, source] of Object.entries(files)) {
+		const ring = ringOf(file);
+		if (ring === undefined) {
+			violations.push({ file, rule: 'no-ring', detail: 'file belongs to no ring' });
+			continue;
+		}
+		for (const _dynamic of stripComments(source).matchAll(DYNAMIC)) {
+			violations.push({ file, rule: 'dynamic-import', detail: 'dynamic import()' });
+		}
+		for (const { spec, typeOnly } of importsOf(source)) {
+			if (isRelative(spec)) {
+				const target = resolve(file, spec);
+				const targetRing = ringOf(target);
+				if (targetRing === undefined) {
+					violations.push({ file, rule: 'no-ring', detail: `${target} belongs to no ring` });
+				} else if (RANKS[targetRing] > RANKS[ring]) {
+					violations.push({ file, rule: 'outward-import', detail: `${ring} imports ${targetRing} (${target})` });
+				}
+			} else if (!typeOnly && (isPackage(spec, 'vite') || isPackage(spec, 'svelte')) && !runtimeAllowed(file, spec)) {
+				violations.push({ file, rule: 'runtime-import', detail: `runtime import of ${spec}` });
+			}
+		}
+	}
+	const compilerForbidden = (spec: string) => isPackage(spec, 'vite');
+	const frontmatterForbidden = (spec: string, target: string) =>
+		compilerForbidden(spec) || spec === 'svelte/compiler' || target === SCRIPT_FILE;
+	return [
+		...violations,
+		...reachRule('src/frontmatter.ts', files, frontmatterForbidden),
+		...reachRule('src/compiler.ts', files, compilerForbidden)
+	];
+}

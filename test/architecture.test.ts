@@ -1,0 +1,331 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { checkRings, RANKS, ringOf, type Files, type Ring } from './helpers/ringCheck.js';
+
+const root = join(import.meta.dirname, '..');
+
+function realTree(): Files {
+	const files: Files = {};
+	for (const entry of readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })) {
+		if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+		const full = join(entry.parentPath, entry.name);
+		files[relative(root, full).split('\\').join('/')] = readFileSync(full, 'utf8');
+	}
+	return files;
+}
+
+const rules = (files: Files) => checkRings(files).map((v) => v.rule);
+
+describe('ring check: real tree', () => {
+	it('has no violations', () => {
+		const files = realTree();
+		expect(Object.keys(files)).toContain('src/index.ts');
+		expect(checkRings(files)).toEqual([]);
+	});
+});
+
+describe('ringOf', () => {
+	it.each([
+		['src/entities/a.ts', 'entities'],
+		['src/domain/deep/a.ts', 'domain'],
+		['src/infrastructure/a.ts', 'infrastructure'],
+		['src/index.ts', 'composition'],
+		['src/compiler.ts', 'composition'],
+		['src/frontmatter.ts', 'composition']
+	])('%s is %s', (path, ring) => {
+		expect(ringOf(path)).toBe(ring);
+	});
+
+	it.each(['src/other/z.ts', 'src/domainx/a.ts', 'src/x.ts', 'test/a.ts', 'src/entities.ts'])(
+		'%s has no ring',
+		(path) => {
+			expect(ringOf(path)).toBeUndefined();
+		}
+	);
+});
+
+describe('ring check: failures', () => {
+	it('reports an outward import', () => {
+		const v = checkRings({ 'src/entities/x.ts': "import { y } from '../domain/y.js';" });
+		expect(v).toEqual([
+			{ file: 'src/entities/x.ts', rule: 'outward-import', detail: 'entities imports domain (src/domain/y.ts)' }
+		]);
+	});
+
+	it('reports a file in no ring', () => {
+		expect(checkRings({ 'src/other/z.ts': 'export const z = 1;' })).toEqual([
+			{ file: 'src/other/z.ts', rule: 'no-ring', detail: 'file belongs to no ring' }
+		]);
+	});
+
+	it('reports an import that leaves every ring', () => {
+		const v = checkRings({ 'src/domain/a.ts': "import { t } from '../../test/t.js';" });
+		expect(v).toEqual([
+			{ file: 'src/domain/a.ts', rule: 'no-ring', detail: 'test/t.ts belongs to no ring' }
+		]);
+	});
+
+	it('reports a dynamic import', () => {
+		const v = checkRings({ 'src/domain/a.ts': "export const f = () => import('vite');" });
+		expect(v).toEqual([{ file: 'src/domain/a.ts', rule: 'dynamic-import', detail: 'dynamic import()' }]);
+	});
+
+	it('reports each dynamic import, including spaced ones', () => {
+		expect(rules({ 'src/domain/a.ts': "import('a'); import ('b');" })).toEqual(['dynamic-import', 'dynamic-import']);
+	});
+
+	it('reports a runtime vite import outside vitePlugin', () => {
+		const v = checkRings({ 'src/domain/parse.ts': "import { createFilter } from 'vite';" });
+		expect(v).toEqual([{ file: 'src/domain/parse.ts', rule: 'runtime-import', detail: 'runtime import of vite' }]);
+	});
+
+	it('reports a runtime svelte/compiler import outside script', () => {
+		const v = checkRings({ 'src/domain/render.ts': "import { parse } from 'svelte/compiler';" });
+		expect(v).toEqual([
+			{ file: 'src/domain/render.ts', rule: 'runtime-import', detail: 'runtime import of svelte/compiler' }
+		]);
+	});
+
+	it('reports a runtime bare svelte or vite subpath import', () => {
+		expect(rules({ 'src/domain/a.ts': "import { x } from 'svelte';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': "import { x } from 'vite/client';" })).toEqual(['runtime-import']);
+	});
+
+	it('pins each runtime import to its one file', () => {
+		expect(rules({ 'src/infrastructure/vitePlugin.ts': "import { parse } from 'svelte/compiler';" })).toEqual([
+			'runtime-import'
+		]);
+		expect(rules({ 'src/domain/script.ts': "import { createFilter } from 'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/script.ts': "import { compile } from 'svelte/internal';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/other.ts': "import { x } from 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('treats an inline type modifier as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "import { type Plugin } from 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('treats export-star as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "export * from 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('treats a side-effect import as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "import 'svelte';" })).toEqual(['runtime-import']);
+	});
+
+	it('treats a multi-line import as a runtime import', () => {
+		const source = "import {\n\ttype A,\n\tb\n} from\n\t'vite';";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('treats a re-export list as a runtime import', () => {
+		expect(rules({ 'src/domain/a.ts': "export { a } from 'svelte';" })).toEqual(['runtime-import']);
+	});
+
+	it('reports a frontmatter chain that reaches script.ts', () => {
+		const v = checkRings({
+			'src/frontmatter.ts': "export { f } from './domain/frontmatter.js';",
+			'src/domain/frontmatter.ts': "import { s } from './script.js';",
+			'src/domain/script.ts': "import { parse } from 'svelte/compiler';"
+		});
+		expect(v).toEqual([
+			{
+				file: 'src/domain/frontmatter.ts',
+				rule: 'reach',
+				detail: 'src/frontmatter.ts reaches src/domain/script.ts'
+			}
+		]);
+	});
+
+	it('reports a frontmatter chain that reaches svelte/compiler or vite', () => {
+		const base = { 'src/frontmatter.ts': "export { f } from './domain/f.js';" };
+		const viaCompiler = checkRings({ ...base, 'src/domain/f.ts': "import { parse } from 'svelte/compiler';" });
+		expect(viaCompiler.map((v) => v.rule)).toEqual(['runtime-import', 'reach']);
+		const viaVite = checkRings({ ...base, 'src/domain/f.ts': "import { createFilter } from 'vite';" });
+		expect(viaVite.map((v) => v.rule)).toEqual(['runtime-import', 'reach']);
+	});
+
+	it('reports a frontmatter chain that reaches the allowed files two hops away', () => {
+		const v = checkRings({
+			'src/frontmatter.ts': "export { f } from './domain/a.js';",
+			'src/domain/a.ts': "export { b } from './b.js';",
+			'src/domain/b.ts': "export { s } from './script.js';",
+			'src/domain/script.ts': ''
+		});
+		expect(v.map((x) => [x.file, x.rule])).toEqual([['src/domain/b.ts', 'reach']]);
+	});
+
+	it('reports a compiler chain that reaches vite', () => {
+		const v = checkRings({
+			'src/compiler.ts': "export { p } from './infrastructure/vitePlugin.js';",
+			'src/infrastructure/vitePlugin.ts': "import { createFilter } from 'vite';"
+		});
+		expect(v).toEqual([
+			{
+				file: 'src/infrastructure/vitePlugin.ts',
+				rule: 'reach',
+				detail: 'src/compiler.ts reaches vite'
+			}
+		]);
+	});
+
+	it('lets the compiler chain reach svelte/compiler and script.ts', () => {
+		const v = checkRings({
+			'src/compiler.ts': "export { s } from './domain/script.js';",
+			'src/domain/script.ts': "import { parse } from 'svelte/compiler';"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('survives import cycles while walking a chain', () => {
+		const v = checkRings({
+			'src/frontmatter.ts': "export { a } from './domain/a.js';",
+			'src/domain/a.ts': "import { b } from './b.js'; import { a2 } from './a.js';",
+			'src/domain/b.ts': "import { a } from './a.js';"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('skips a root that is absent', () => {
+		expect(checkRings({ 'src/domain/a.ts': 'export {};' })).toEqual([]);
+	});
+
+	it('ignores a chain that stops at a missing file', () => {
+		const v = checkRings({ 'src/frontmatter.ts': "export { a } from './domain/missing.js';" });
+		expect(v).toEqual([]);
+	});
+
+	it('does not follow type-only imports when walking a chain', () => {
+		const v = checkRings({
+			'src/frontmatter.ts': "import type { S } from './domain/script.js';",
+			'src/domain/script.ts': "import { parse } from 'svelte/compiler';"
+		});
+		expect(v).toEqual([]);
+	});
+});
+
+describe('ring check: successes', () => {
+	it('allows same-ring and inward imports', () => {
+		const v = checkRings({
+			'src/entities/a.ts': "import type { B } from './b.js';",
+			'src/domain/a.ts': "import { A } from '../entities/a.js'; import { b } from './b.js';",
+			'src/infrastructure/a.ts': "import { x } from '../domain/a.js';",
+			'src/index.ts': "export { x } from './infrastructure/a.js';"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('allows type-only imports of vite and svelte anywhere', () => {
+		const v = checkRings({
+			'src/domain/a.ts': "import type { Plugin } from 'vite'; export type { Component } from 'svelte'; export type * from 'svelte/compiler';",
+			'src/entities/a.ts': "import type Foo from 'vite';"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('allows the two pinned runtime imports in their files', () => {
+		const v = checkRings({
+			'src/infrastructure/vitePlugin.ts': "import { createFilter } from 'vite';",
+			'src/domain/script.ts': "import { parse } from 'svelte/compiler';"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('ignores imports and dynamic imports inside comments', () => {
+		const v = checkRings({
+			'src/domain/a.ts': "// import('vite')\n/* import { x } from 'vite'; */\nexport const a = 1;"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('ignores other bare imports and plain exports', () => {
+		const v = checkRings({
+			'src/domain/a.ts': "import { readFileSync } from 'node:fs'; export const a = 'b'; export default 1;"
+		});
+		expect(v).toEqual([]);
+	});
+
+	it('resolves imports without a .js ending', () => {
+		const v = checkRings({ 'src/entities/a.ts': "import { b } from '../domain/b';" });
+		expect(rules({ 'src/entities/a.ts': "import { b } from '../domain/b';" })).toEqual(['outward-import']);
+		expect(v[0]?.detail).toContain('src/domain/b.ts');
+	});
+});
+
+/* Fuzz: random file and import graphs drawn from the rank table. */
+
+const FIXED_SEEDS = [1, 2, 3, 0xc0ffee, 0xdeadbeef];
+const SEEDS =
+	process.env.FUZZ_FIXED_ONLY === '1' ? FIXED_SEEDS : [...FIXED_SEEDS, Math.floor(Math.random() * 2 ** 32)];
+const ITERATIONS = process.env.FUZZ_FIXED_ONLY === '1' ? 50 : 200;
+
+function prng(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+const SYNTAX: ((spec: string) => string)[] = [
+	(s) => `import { a } from '${s}';`,
+	(s) => `import type { a } from '${s}';`,
+	(s) => `import * as ns from '${s}';`,
+	(s) => `import d from "${s}";`,
+	(s) => `import '${s}';`,
+	(s) => `export * from '${s}';`,
+	(s) => `export { a } from '${s}';`,
+	(s) => `export type { a } from '${s}';`,
+	(s) => `import {\n\ta,\n\ttype b\n} from\n\t'${s}';`
+];
+
+const RING_DIRS: Exclude<Ring, 'composition'>[] = ['entities', 'domain', 'infrastructure'];
+
+function makeGraph(next: () => number) {
+	const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T;
+	const paths = ['src/index.ts'];
+	const count = 2 + Math.floor(next() * 10);
+	for (let i = 0; i < count; i++) paths.push(`src/${pick(RING_DIRS)}/f${i}.ts`);
+	const files: Files = {};
+	const outward: string[] = [];
+	for (const path of paths) {
+		const lines: string[] = [];
+		const edges = Math.floor(next() * 6);
+		for (let e = 0; e < edges; e++) {
+			const target = pick(paths);
+			const rel = relative(join('/', path, '..'), join('/', target)).replace(/\.ts$/, '.js');
+			lines.push(pick(SYNTAX)(rel.startsWith('.') ? rel : `./${rel}`));
+			if (RANKS[ringOf(target) as Ring] > RANKS[ringOf(path) as Ring]) outward.push(`${path} -> ${target}`);
+		}
+		files[path] = lines.join('\n');
+	}
+	return { files, outward };
+}
+
+describe('ring check: fuzz', () => {
+	for (const seed of SEEDS) {
+		it(`reports every outward edge and no inward edge (seed ${seed})`, () => {
+			const next = prng(seed);
+			for (let i = 0; i < ITERATIONS; i++) {
+				const { files, outward } = makeGraph(next);
+				const violations = checkRings(files);
+				const reported = violations.map((v) => `${v.file} -> ${/\((.*)\)/.exec(v.detail)?.[1]}`);
+				try {
+					expect(violations.every((v) => v.rule === 'outward-import')).toBe(true);
+					expect(reported.sort()).toEqual(outward.sort());
+				} catch (error) {
+					throw new Error(`fuzz failure: seed ${seed}, iteration ${i}\n${JSON.stringify(files, null, 1)}`, {
+						cause: error
+					});
+				}
+			}
+		});
+	}
+});
