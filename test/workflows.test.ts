@@ -12,7 +12,10 @@ const read = (name: string) => readFileSync(join(dir, name), 'utf8');
 describe('mutation report cleanup', () => {
 	it('keeps the uploaded report for one day only', () => {
 		const ci = read('ci.yml');
-		const step = ci.slice(ci.indexOf('- name: Upload mutation report'));
+		const start = ci.indexOf('- name: Upload mutation report');
+		const rest = ci.slice(start + 1);
+		const next = rest.search(/^\s+- name:/m);
+		const step = next === -1 ? rest : rest.slice(0, next);
 		expect(step).toContain('name: mutation-report');
 		expect(step).toMatch(/^\s+retention-days: 1$/m);
 	});
@@ -24,21 +27,51 @@ describe('mutation report cleanup', () => {
 			expect(wf).toMatch(/pull_request:\s*\n\s+types: \[closed\]/);
 		});
 
-		it('has actions: write permission', () => {
-			expect(wf).toMatch(/^\s+actions: write$/m);
-		});
-
 		it('deletes artifacts named mutation-report', () => {
 			expect(wf).toContain('name=mutation-report');
+			expect(wf).toContain('.expired == false');
 			expect(wf).toContain('--paginate');
 			expect(wf).toMatch(/-X DELETE/);
+		});
+
+		it('has actions: write as its only permission', () => {
+			const block = wf.match(/^permissions:\n((?:[ \t]+\S.*\n)+)/m)?.[1] ?? '';
+			expect(block.trim().split('\n').map((l) => l.trim())).toEqual(['actions: write']);
+		});
+
+		it('never runs on pull_request_target', () => {
+			expect(wf).not.toContain('pull_request_target');
+		});
+
+		it('skips fork pull requests', () => {
+			expect(wf).toMatch(
+				/^\s+if: github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/m,
+			);
+		});
+
+		it('only deletes artifacts of runs that belong to this pull request', () => {
+			expect(wf).toMatch(/PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}/);
+			expect(wf).toContain('.number == (env.PR_NUMBER | tonumber)');
+			expect(wf).toContain('actions/runs/$run/artifacts');
+		});
+
+		it('finds the runs of this pull request by event and head branch, across every page', () => {
+			const call = wf.slice(wf.indexOf('runs=$('), wf.indexOf('for run in'));
+			expect(call).toContain('--paginate');
+			expect(call).toContain('"repos/$GH_REPO/actions/runs"');
+			expect(call).toContain('-f event=pull_request');
+			expect(call).toContain('-f branch="$HEAD_BRANCH"');
+		});
+
+		it('fails the job when a call fails', () => {
+			expect(wf).toContain('set -euo pipefail');
 		});
 
 		it('reads the branch from an env var, with no expression in the script', () => {
 			expect(wf).toMatch(/HEAD_BRANCH: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/);
 			const run = wf.slice(wf.indexOf('run: |'));
 			expect(run).not.toContain('${{');
-			expect(run).toContain('env.HEAD_BRANCH');
+			expect(run).toContain('"$HEAD_BRANCH"');
 		});
 
 		it('only uses actions pinned to a full commit sha', () => {
@@ -51,9 +84,19 @@ describe('mutation report cleanup', () => {
 	});
 });
 
+/** One job of ci.yml, from its key to the next job or the end of the file. */
+function ciJob(ci: string, name: string): string {
+	const start = ci.indexOf(`\n  ${name}:\n`);
+	const rest = ci.slice(start + 1);
+	const next = rest.slice(1).search(/^  [\w-]+:$/m);
+	return next === -1 ? rest : rest.slice(0, next + 1);
+}
+
+const linuxUses = (ci: string) => [...ciJob(ci, 'test').matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+
 describe('windows job in ci.yml', () => {
 	const ci = read('ci.yml');
-	const job = ci.slice(ci.indexOf('\n  windows:'));
+	const job = ciJob(ci, 'windows');
 
 	it('exists and runs on windows-latest for pull requests', () => {
 		expect(ci).toContain('\n  windows:\n');
@@ -72,13 +115,46 @@ describe('windows job in ci.yml', () => {
 	});
 
 	it('uses the same pinned checkout and setup-node as the Linux job', () => {
-		const uses = (text: string) => [...text.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
-		const linux = uses(ci.slice(0, ci.indexOf('\n  windows:')));
-		const windows = uses(job);
+		const windows = [...job.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
 		expect(windows).toHaveLength(2);
 		for (const action of windows) {
 			expect(action).toMatch(/@[0-9a-f]{40}$/);
-			expect(linux).toContain(action);
+			expect(linuxUses(ci)).toContain(action);
+		}
+	});
+});
+
+describe('node-22 job in ci.yml', () => {
+	const ci = read('ci.yml');
+	const job = ciJob(ci, 'node-22');
+
+	it('exists and runs on ubuntu-latest for every push and pull request', () => {
+		expect(ci).toContain('\n  node-22:\n');
+		expect(job).toMatch(/^\s+runs-on: ubuntu-latest$/m);
+		expect(job).not.toMatch(/^\s+if:/m);
+	});
+
+	it('tests the oldest Node that engines allows', () => {
+		const engines = (JSON.parse(readFileSync(join(dir, '..', '..', 'package.json'), 'utf8')) as { engines: { node: string } }).engines;
+		expect(engines.node).toBe('>=22.12');
+		expect(job).toMatch(/^\s+node-version: 22\.12$/m);
+	});
+
+	it('installs without scripts, then builds and runs the unit and integration tests', () => {
+		const steps = ['run: npm ci --ignore-scripts', 'run: npm run build', 'run: npm test'];
+		const at = steps.map((step) => job.indexOf(step));
+		expect(at.every((index) => index > 0)).toBe(true);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		expect(job).not.toContain('stryker');
+		expect(job).not.toContain('coverage');
+	});
+
+	it('uses the same pinned checkout and setup-node as the Linux job', () => {
+		const uses = [...job.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+		expect(uses).toHaveLength(2);
+		for (const action of uses) {
+			expect(action).toMatch(/@[0-9a-f]{40}$/);
+			expect(linuxUses(ci)).toContain(action);
 		}
 	});
 });

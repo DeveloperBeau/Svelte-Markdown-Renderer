@@ -2,16 +2,19 @@ name: Remove mutation reports
 
 # Mutation results are never kept between pull requests. When a pull request
 # closes, merged or not, delete the mutation-report artifacts its runs made.
+# An upload from a run still in progress after the close is not caught here;
+# the one-day retention in ci.yml covers it.
 on:
   pull_request:
     types: [closed]
 
 permissions:
   actions: write
-  contents: read
 
 jobs:
   remove:
+    # Fork pull requests get a read-only token and never match an in-repo run.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Delete mutation-report artifacts for this pull request
@@ -19,10 +22,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh api --paginate "repos/$GH_REPO/actions/artifacts?name=mutation-report&per_page=100" \
-            --jq ".artifacts[] | select(.workflow_run.head_branch == env.HEAD_BRANCH and .workflow_run.head_repository_id == .workflow_run.repository_id) | .id" |
-          while read -r id; do
-            echo "Deleting artifact $id"
-            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          set -euo pipefail
+          # Only runs that belong to this pull request, not another one that
+          # happens to share the branch name.
+          runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
+            -f event=pull_request -f branch="$HEAD_BRANCH" -f per_page=100 \
+            --jq '.workflow_runs[] | select(any(.pull_requests[]; .number == (env.PR_NUMBER | tonumber))) | .id')
+          for run in $runs; do
+            ids=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs/$run/artifacts" \
+              -f name=mutation-report -f per_page=100 \
+              --jq '.artifacts[] | select(.expired == false) | .id')
+            for id in $ids; do
+              echo "Deleting artifact $id from run $run"
+              gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+            done
           done

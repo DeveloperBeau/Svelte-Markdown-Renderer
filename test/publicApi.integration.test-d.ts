@@ -35,7 +35,7 @@ describe('types exported from index and compiler', () => {
 		expectTypeOf<Compiler.FrontmatterValidator<number>>().toEqualTypeOf<(fields: Fields, file: string) => number>();
 		expectTypeOf<Index.ElementKind>().toEqualTypeOf<Kind>();
 		expectTypeOf<Compiler.ElementKind>().toEqualTypeOf<Kind>();
-		expectTypeOf<Index.ElementTarget>().toEqualTypeOf<{ tag: string } | { component: string; from: string; export?: string }>();
+		expectTypeOf<Index.ElementTarget>().toEqualTypeOf<{ tag: string } | { from: string; export?: string }>();
 		expectTypeOf<Compiler.ElementTarget>().toEqualTypeOf<Index.ElementTarget>();
 		expectTypeOf<Index.MarkdownModule<{ title: string }>>().toEqualTypeOf<{ default: Component; metadata: { title: string } }>();
 		expectTypeOf<Compiler.MarkdownModule<{ title: string }>>().toEqualTypeOf<Index.MarkdownModule<{ title: string }>>();
@@ -51,6 +51,13 @@ describe('types exported from index and compiler', () => {
 		expectTypeOf<Index.MarkdownDocument['blocks']>().toEqualTypeOf<Index.Block[]>();
 		expectTypeOf<Compiler.MarkdownDocument>().toEqualTypeOf<Index.MarkdownDocument>();
 		expectTypeOf<Compiler.MarkdownOptions<{ n: number }>>().toEqualTypeOf<Index.MarkdownOptions<{ n: number }>>();
+		expectTypeOf<Index.ScriptImport>().toEqualTypeOf<{ local: string; imported: string | 'default'; from: string }>();
+		expectTypeOf<Compiler.ScriptImport>().toEqualTypeOf<Index.ScriptImport>();
+		expectTypeOf<Index.LayoutLimits>().toEqualTypeOf<{
+			headingLevels: { min: number; max: number };
+			imports: readonly Index.ScriptImport[];
+		}>();
+		expectTypeOf<Compiler.LayoutLimits>().toEqualTypeOf<Index.LayoutLimits>();
 	});
 
 	it('types the options by the validator result', () => {

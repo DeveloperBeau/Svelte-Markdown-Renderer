@@ -73,6 +73,9 @@ const KEYS = [
 	'allowedSchemes',
 	'urlProps'
 ];
+/** The keys an element target may have: a tag target, or an import target. */
+const TAG_KEYS = ['tag'];
+const IMPORT_KEYS = ['from', 'export'];
 const SCHEME = /^[a-z][a-z0-9+.-]*$/;
 /** Schemes that run code or read local data, which `allowedSchemes` may never allow, in any case. */
 const UNSAFE_SCHEMES: ReadonlySet<string> = new Set(['javascript', 'vbscript', 'data', 'file', 'blob']);
@@ -129,9 +132,12 @@ function checkElements(elements: unknown): void {
 			fail(`Expected an element kind from ${Object.keys(DEFAULT_ELEMENTS).join(', ')}, but found ${JSON.stringify(kind)}.`);
 		}
 		const where = `elements.${kind}`;
-		if (!isObject(target) || ('tag' in target) === ('component' in target)) {
-			fail(`Expected ${where} to be { tag } or { component, from }, but found ${describe(target)}.`);
+		if (!isObject(target) || ('tag' in target) === ('from' in target)) {
+			fail(`Expected ${where} to be { tag } or { from, export? }, but found ${describe(target)}.`);
 		}
+		const keys = 'tag' in target ? TAG_KEYS : IMPORT_KEYS;
+		const extra = Object.keys(target).find((key) => !keys.includes(key));
+		if (extra !== undefined) fail(`Expected ${where} to have only the keys ${keys.join(', ')}, but found ${JSON.stringify(extra)}.`);
 		if ('tag' in target) {
 			const { tag } = target;
 			if (typeof tag !== 'string') fail(`Expected ${where}.tag to be a string, but found ${describe(tag)}.`);
@@ -140,9 +146,6 @@ function checkElements(elements: unknown): void {
 				fail(`Expected the tag for ${kind} to be one of ${[...tags].join(', ')}, but found ${JSON.stringify(tag)}.`);
 			}
 		} else {
-			if (typeof target.component !== 'string' || !COMPONENT.test(target.component)) {
-				fail(`Expected ${where}.component to be a name matching ${COMPONENT}, but found ${describe(target.component)}.`);
-			}
 			checkImport(where, target);
 		}
 	}
@@ -172,7 +175,7 @@ function checkSchemes(schemes: unknown): void {
 }
 
 /**
- * Throws a `MarkdownError` for the file `"<options>"` at the first invalid option: an unknown key or element kind,
+ * Throws a `MarkdownError` for the file `"<options>"` at the first invalid option: an unknown key, element kind or target key,
  * a tag a kind may not use, a `from` that post imports could not use, a bad components name or export name, heading
  * levels outside 1 to 6, or a value of the wrong type.
  */

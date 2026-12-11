@@ -13,6 +13,7 @@ export { parseMarkdown } from './domain/parse.js';
 export { isSafeUrl } from './domain/url.js';
 export { MarkdownError } from './entities/MarkdownError.js';
 export type { ElementKind, ElementTarget } from './entities/elements.js';
+export type { LayoutLimits } from './domain/layout.js';
 export type { LayoutNode, LayoutRule } from './entities/layout.js';
 export type { FrontmatterFields, FrontmatterValidator, MarkdownModule, MarkdownOptions } from './entities/options.js';
-export type { Block, Inline, MarkdownDocument } from './entities/tree.js';
+export type { Block, Inline, MarkdownDocument, ScriptImport } from './entities/tree.js';

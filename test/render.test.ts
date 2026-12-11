@@ -224,14 +224,14 @@ describe('renderSvelte: output shape', () => {
 
 	it('keeps the post script unchanged after the generated imports, and the style as written', () => {
 		const source = "<script lang=\"ts\">\nimport Note from './Note.svelte';\n</script>\n\n<Note />\n\n<style>\n\tp { color: red; }\n</style>";
-		const out = md(source, { elements: elements({ paragraph: { component: 'P', from: './p.js' } }) });
+		const out = md(source, { elements: elements({ paragraph: { from: './p.js' } }) });
 		expect(out).toContain('<script lang="ts">\n\nimport Note from \'./Note.svelte\';\n</script>\n');
 		expect(out.endsWith('</div>\n<style>\n\tp { color: red; }\n</style>\n')).toBe(true);
 	});
 
 	it('puts generated imports first, sorted by local name, each once', () => {
 		const source = "<script>\nimport X from './x.js';\n</script>\n\n**a** *b*\n\n**c**";
-		const target = (component: string): ElementTarget => ({ component, from: `./${component}.js` });
+		const target = (name: string): ElementTarget => ({ from: `./${name}.js` });
 		const out = md(source, { elements: elements({ strong: target('S'), em: target('E'), paragraph: target('P') }) });
 		expect(out).toContain(
 			'<script lang="ts">\n\timport Smr__em from "./E.js";\n\timport Smr__paragraph from "./P.js";\n\timport Smr__strong from "./S.js";\n\nimport X from \'./x.js\';\n</script>'
@@ -251,7 +251,7 @@ describe('renderSvelte: output shape', () => {
 
 describe('renderSvelte: element components', () => {
 	const all = (Object.keys(DEFAULT_ELEMENTS) as ElementKind[]).reduce(
-		(map, kind) => ({ ...map, [kind]: { component: kind.toUpperCase(), from: `./${kind}.js` } }),
+		(map, kind) => ({ ...map, [kind]: { from: `./${kind}.js` } }),
 		{} as Record<ElementKind, ElementTarget>
 	);
 
@@ -277,18 +277,18 @@ describe('renderSvelte: element components', () => {
 	});
 
 	it('imports a named export when one is given', () => {
-		const out = md('a', { elements: elements({ paragraph: { component: 'P', from: './p.js', export: 'Para' } }) });
+		const out = md('a', { elements: elements({ paragraph: { from: './p.js', export: 'Para' } }) });
 		expect(imports(out)).toEqual(['\timport { Para as Smr__paragraph } from "./p.js";']);
 	});
 
 	it('emits from with safeJson, as written', () => {
-		const out = md('a', { elements: elements({ paragraph: { component: 'P', from: './a"b</script>.js' } }) });
+		const out = md('a', { elements: elements({ paragraph: { from: './a"b</script>.js' } }) });
 		expect(imports(out)).toEqual(['\timport Smr__paragraph from "./a\\"b\\u003c/script\\u003e.js";']);
 	});
 
 	it('rejects an export name that is not an identifier', () => {
 		const error = thrown(() =>
-			md('a', { elements: elements({ paragraph: { component: 'P', from: './p.js', export: 'a } from "x"; //' } }) })
+			md('a', { elements: elements({ paragraph: { from: './p.js', export: 'a } from "x"; //' } }) })
 		);
 		expect(error).toMatchObject({
 			file: '<options>',
@@ -305,25 +305,25 @@ describe('renderSvelte: element components', () => {
 			file: '<options>',
 			line: 1,
 			column: 1,
-			message: 'Expected elements.strong to be a { tag } or { component, from } target, but found undefined.'
+			message: 'Expected elements.strong to be a { tag } or { from } target, but found undefined.'
 		});
 		const nulled = { ...DEFAULT_ELEMENTS, paragraph: null } as unknown as Record<ElementKind, ElementTarget>;
 		expect(thrown(() => md('a', { elements: nulled }))).toMatchObject({
-			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found null.'
+			message: 'Expected elements.paragraph to be a { tag } or { from } target, but found null.'
 		});
 		const none = undefined as unknown as Record<ElementKind, ElementTarget>;
 		expect(thrown(() => md('a', { elements: none }))).toMatchObject({
 			file: '<options>',
-			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found undefined.'
+			message: 'Expected elements.paragraph to be a { tag } or { from } target, but found undefined.'
 		});
-		const fromless = elements({ paragraph: { component: 'P', from: 3 } as unknown as ElementTarget });
+		const fromless = elements({ paragraph: { from: 3 } as unknown as ElementTarget });
 		expect(thrown(() => md('a', { elements: fromless }))).toMatchObject({
 			file: '<options>',
 			message: 'Expected elements.paragraph.from to be a string, but found number.'
 		});
 		const text_ = elements({ paragraph: 'p' as unknown as ElementTarget });
 		expect(thrown(() => md('a', { elements: text_ }))).toMatchObject({
-			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found p.'
+			message: 'Expected elements.paragraph to be a { tag } or { from } target, but found p.'
 		});
 	});
 
@@ -333,18 +333,18 @@ describe('renderSvelte: element components', () => {
 	});
 
 	it('imports nothing for links when a post has none (Components)', () => {
-		const out = md('a', { elements: elements({ link: { component: 'L', from: './l.js' } }) });
+		const out = md('a', { elements: elements({ link: { from: './l.js' } }) });
 		expect(out).not.toContain('Smr__link');
 		expect(imports(out)).toEqual([]);
 	});
 
 	it('renders a lead with the lead target around its inline children, with no paragraph inside (Components)', () => {
-		const out = md('a *b*\n\nc', { elements: elements({ paragraph: { component: 'P', from: './p.js' } }) }, [leadParagraph()]);
+		const out = md('a *b*\n\nc', { elements: elements({ paragraph: { from: './p.js' } }) }, [leadParagraph()]);
 		expect(markup(out)).toBe('<div><p>{"a "}<em>{"b"}</em></p>\n<Smr__paragraph>{"c"}</Smr__paragraph></div>\n');
 	});
 
 	it('passes element to a group component (Components)', () => {
-		const out = md('## a', { elements: elements({ group: { component: 'G', from: './g.js' } }) }, [wrapSections({ level: 2 })]);
+		const out = md('## a', { elements: elements({ group: { from: './g.js' } }) }, [wrapSections({ level: 2 })]);
 		expect(markup(out)).toBe('<div><Smr__group element={"section"}><h2>{"a"}</h2></Smr__group></div>\n');
 	});
 });
@@ -708,9 +708,9 @@ describe('renderSvelte: rendered (Review Focus 2)', () => {
 			components,
 			metadata: METADATA,
 			elements: elements({
-				code: { component: 'Pass', from: await fixture('Pass', PASS) },
-				codeBlock: { component: 'Pre', from: await fixture('Pre', PRE) },
-				paragraph: { component: 'Block', from: await fixture('Block', BLOCK) }
+				code: { from: await fixture('Pass', PASS) },
+				codeBlock: { from: await fixture('Pre', PRE) },
+				paragraph: { from: await fixture('Block', BLOCK) }
 			})
 		});
 		for (const source of [plain, mapped]) expect(source).not.toContain('{@html');
@@ -723,8 +723,8 @@ describe('renderSvelte: rendered (Review Focus 2)', () => {
 	});
 
 	it('renders every element kind mapped to fixture components, with the same text', async () => {
-		const block = { component: 'Block', from: await fixture('Block', BLOCK) };
-		const pass = { component: 'Pass', from: await fixture('Pass', PASS) };
+		const block = { from: await fixture('Block', BLOCK) };
+		const pass = { from: await fixture('Pass', PASS) };
 		const source = '## a *b*\n\nlead **c** `d` [e](/f) ![g](/h)\n\ntext\n\n- i\n- j\n\n> k\n\n```\n l \n```\n\n---\n\n<Note>m</Note>';
 		const rules = [leadParagraph(), wrapSections({ level: 2 })];
 		const components = new Map([['Note', block]]);
@@ -740,13 +740,13 @@ describe('renderSvelte: rendered (Review Focus 2)', () => {
 				list: pass,
 				listItem: block,
 				quote: block,
-				codeBlock: { component: 'Pre', from: await fixture('Pre', PRE) },
+				codeBlock: { from: await fixture('Pre', PRE) },
 				rule: pass,
 				strong: pass,
 				em: pass,
 				code: pass,
 				link: pass,
-				image: { component: 'Image', from: await fixture('Image', IMAGE) }
+				image: { from: await fixture('Image', IMAGE) }
 			}
 		}, rules);
 		const results = await rendered(plain, mapped);
@@ -754,7 +754,7 @@ describe('renderSvelte: rendered (Review Focus 2)', () => {
 	});
 
 	it('passes the documented props to element components', async () => {
-		const echo = { component: 'Echo', from: await fixture('Echo', ECHO) };
+		const echo = { from: await fixture('Echo', ECHO) };
 		const source = '## a\n\n- b\n\n1. c\n\n```ts\nd\n```\n\n[e](/f)';
 		const out = md(source, { elements: elements({ heading: echo, list: echo, codeBlock: echo, group: echo }) }, [
 			wrapSections({ level: 2, element: 'aside' })
