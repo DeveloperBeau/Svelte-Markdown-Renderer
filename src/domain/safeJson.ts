@@ -10,28 +10,46 @@ function fail(file: string, message: string): never {
 	throw new MarkdownError(file, 1, 1, message);
 }
 
-function checkData(value: unknown, file: string, ancestors: Set<object>): void {
+function describePath(path: string): string {
+	return path === '' ? 'the top level' : `"${path}"`;
+}
+
+/** Walks `value`, throwing at the first thing that would not survive a JSON round trip unchanged. */
+function checkData(value: unknown, file: string, ancestors: Set<object>, path: string): void {
+	const where = describePath(path);
 	if (typeof value === 'string' || typeof value === 'boolean') return;
 	if (typeof value === 'number') {
-		if (!Number.isFinite(value)) fail(file, 'Expected a finite number, but found NaN or Infinity.');
+		if (!Number.isFinite(value)) fail(file, `Expected a finite number at ${where}, but found NaN or Infinity.`);
+		if (Object.is(value, -0)) fail(file, `Expected a number other than -0 at ${where}, which JSON turns into 0.`);
 		return;
 	}
 	if (value === null) return;
 	if (typeof value !== 'object') {
-		fail(file, `Expected JSON data, but found ${typeof value}, which does not survive a JSON round trip.`);
+		fail(file, `Expected JSON data at ${where}, but found ${typeof value}, which does not survive a JSON round trip.`);
 	}
 	const proto: unknown = Object.getPrototypeOf(value);
 	if (proto !== null && proto !== Object.prototype && proto !== Array.prototype) {
-		fail(file, 'Expected plain data (objects, arrays, strings, numbers, booleans, null), but found a class instance, Map, Set or Date.');
+		fail(
+			file,
+			`Expected plain data (objects, arrays, strings, numbers, booleans, null) at ${where}, but found a class instance, Map, Set or Date.`
+		);
 	}
-	if (ancestors.has(value)) fail(file, 'Expected data without a cycle, but an object contains itself.');
+	if (ancestors.has(value)) fail(file, `Expected data without a cycle, but ${where} points back to one of its parents.`);
+	if (Object.getOwnPropertySymbols(value).length > 0) fail(file, `Expected no symbol keys at ${where}, which JSON drops.`);
+	const isArray = Array.isArray(value);
+	const keys = Object.keys(value);
+	if (Object.getOwnPropertyNames(value).length !== keys.length + (isArray ? 1 : 0)) {
+		fail(file, `Expected only enumerable properties at ${where}, but a hidden one would be dropped.`);
+	}
 	ancestors.add(value);
-	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) checkData(value[i], file, ancestors);
+	if (isArray) {
+		if (keys.length !== value.length) fail(file, `Expected a dense array at ${where}, but it has holes or extra properties.`);
+		for (let i = 0; i < value.length; i++) checkData(value[i], file, ancestors, `${path}[${i}]`);
 	} else {
-		for (const key of Object.getOwnPropertyNames(value)) {
-			if (FORBIDDEN_KEYS.includes(key)) fail(file, `Expected a key other than "${key}", which is reserved.`);
-			checkData((value as Record<string, unknown>)[key], file, ancestors);
+		for (const key of keys) {
+			const childPath = path === '' ? key : `${path}.${key}`;
+			if (FORBIDDEN_KEYS.includes(key)) fail(file, `Expected a key other than "${key}" at ${where}, which is reserved.`);
+			checkData((value as Record<string, unknown>)[key], file, ancestors, childPath);
 		}
 	}
 	ancestors.delete(value);
@@ -39,7 +57,7 @@ function checkData(value: unknown, file: string, ancestors: Set<object>): void {
 
 /** Serialises `value` to JSON that is safe to embed in a script tag, or throws when it is not plain JSON data. */
 export function safeJson(value: unknown, file: string): string {
-	checkData(value, file, new Set());
+	checkData(value, file, new Set(), '');
 	const json = JSON.stringify(value);
 	return json.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }

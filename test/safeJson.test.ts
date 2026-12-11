@@ -61,7 +61,7 @@ describe('safeJson rejects', () => {
 	it('a BigInt', () => throws(1n, /found bigint/));
 	it('NaN', () => throws({ n: NaN }, /finite number/));
 	it('Infinity', () => throws([Infinity], /finite number/));
-	it('a sparse array', () => throws([1, , 2], /found undefined/)); // eslint-disable-line no-sparse-arrays
+	it('a sparse array', () => throws([1, , 2], /dense array/)); // eslint-disable-line no-sparse-arrays
 	it('a Date', () => throws(new Date(0), /plain data/));
 	it('a nested Date', () => throws({ d: new Date(0) }, /plain data/));
 	it('a cycle', () => {
@@ -85,9 +85,37 @@ describe('safeJson rejects', () => {
 	it('an own __proto__ key', () => throws({ ['__proto__']: 1 }, /"__proto__"/));
 	it('an own constructor key', () => throws({ constructor: 1 }, /"constructor"/));
 	it('an own prototype key', () => throws({ nested: [{ prototype: 1 }] }, /"prototype"/));
-	it('an own toJSON function, even a hidden one', () => {
-		throws({ toJSON: () => 5 }, /found function/);
-		throws(Object.defineProperty({}, 'toJSON', { value: () => [], enumerable: false }), /found function/);
+	it('an own toJSON function', () => throws({ toJSON: () => 5 }, /found function/));
+	it('-0', () => {
+		throws(-0, /other than -0 at the top level/);
+		throws({ z: [-0] }, /"z\[0\]"/);
+		expect(safeJson(0, 'p.md')).toBe('0');
+	});
+	it('a non-enumerable property', () => {
+		throws(Object.defineProperty({}, 'h', { value: 1, enumerable: false }), /hidden/);
+		throws(Object.defineProperty({}, 'toJSON', { value: () => [], enumerable: false }), /hidden/);
+	});
+	it('a non-enumerable property on an array', () => {
+		throws(Object.defineProperty([1], 'h', { value: 1, enumerable: false }), /hidden/);
+	});
+	it('an extra property on an array', () => {
+		const arr = [1] as unknown[] & { extra?: number };
+		arr.extra = 1;
+		throws(arr, /dense array/);
+	});
+	it('a symbol key', () => {
+		throws({ [Symbol('s')]: 1 }, /symbol keys at the top level/);
+		throws([Object.assign([1], { [Symbol('s')]: 1 })], /symbol keys at "\[0\]"/);
+	});
+	it('names the path of the offender', () => {
+		throws({ a: { b: [1, 2, { c: undefined }] } }, /found undefined/);
+		throws({ a: { b: [1, 2, { c: undefined }] } }, /at "a\.b\[2\]\.c"/);
+		throws({ a: [new Date(0)] }, /at "a\[0\]"/);
+		throws({ a: { __proto__: null, constructor: 1 } }, /"constructor" at "a"/);
+		throws({ a: NaN }, /at "a"/);
+		const cyc: Record<string, unknown> = { x: {} };
+		(cyc.x as Record<string, unknown>).back = cyc;
+		throws(cyc, /but "x\.back" points back to one of its parents/);
 	});
 	it('accepts keys that only resemble the reserved ones', () => {
 		expect(safeJson({ Constructor: 1, proto: 2 }, 'p.md')).toBe('{"Constructor":1,"proto":2}');

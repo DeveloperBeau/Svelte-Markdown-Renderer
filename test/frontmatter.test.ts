@@ -41,6 +41,14 @@ describe('splitFrontmatter fields', () => {
 		expect(values(fm('a: 1', '   ', 'b: 2'))).toEqual({ a: '1', b: '2' });
 	});
 
+	it('skips blank and whitespace-only lines by design, keeping later line numbers', () => {
+		const { fields } = splitFrontmatter('---\n\n  \na: 1\n\t\nb: 2\n---\n', 'p.md');
+		expect([...(fields ?? [])]).toEqual([
+			['a', { value: '1', line: 4 }],
+			['b', { value: '2', line: 6 }]
+		]);
+	});
+
 	it('keeps Unicode', () => {
 		expect(values(fm('t: caf\u00e9 \u2603: \u{1F600}'))).toEqual({ t: 'caf\u00e9 \u2603: \u{1F600}' });
 	});
@@ -139,6 +147,11 @@ describe('splitFrontmatter body', () => {
 		const result = splitFrontmatter('---\na: 1\nb: 2\n---\nHello\n\n---\nworld\n', 'p.md');
 		expect(result.body).toBe('Hello\n\n---\nworld\n');
 		expect(result.bodyStartLine).toBe(5);
+	});
+
+	it('accepts trailing whitespace on both fences', () => {
+		const result = splitFrontmatter('---  \na: 1\n--- \t\nBody', 'p.md');
+		expect(result).toEqual({ fields: new Map([['a', { value: '1', line: 2 }]]), body: 'Body', bodyStartLine: 4 });
 	});
 
 	it('handles an empty frontmatter block and an empty body', () => {
