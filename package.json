@@ -1,0 +1,52 @@
+{
+	"name": "svelte-markdown-renderer",
+	"version": "0.0.0",
+	"description": "A dependency-free Vite plugin that compiles Markdown into Svelte 5 components.",
+	"license": "MPL-2.0",
+	"type": "module",
+	"sideEffects": false,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/DeveloperBeau/Svelte-Markdown-Renderer.git"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./compiler": {
+			"types": "./dist/compiler.d.ts",
+			"default": "./dist/compiler.js"
+		},
+		"./frontmatter": {
+			"types": "./dist/frontmatter.d.ts",
+			"default": "./dist/frontmatter.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"prepublishOnly": "npm run build",
+		"test": "vitest run",
+		"test:coverage": "vitest run --coverage",
+		"test:mutation": "stryker run"
+	},
+	"peerDependencies": {
+		"svelte": "^5.0.0",
+		"vite": "^8.0.0"
+	},
+	"devDependencies": {
+		"@stryker-mutator/core": "10.1.1",
+		"@stryker-mutator/vitest-runner": "10.1.1",
+		"@sveltejs/vite-plugin-svelte": "7.3.3",
+		"@types/node": "26.6.12",
+		"@vitest/coverage-v8": "5.1.2",
+		"parse5": "8.1.1",
+		"svelte": "5.60.2",
+		"typescript": "7.0.2",
+		"vite": "8.4.1",
+		"vitest": "5.1.2"
+	}
+}
