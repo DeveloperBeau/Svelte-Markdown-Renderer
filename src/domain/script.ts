@@ -113,7 +113,7 @@ function allowedSpecifier(from: string): boolean {
 	const scoped = from.startsWith('@');
 	const name = (scoped ? (parts[0] as string).slice(1) : parts[0]) as string;
 	if (!SEGMENT.test(name) || BUILTINS.has(name)) return false;
-	return !scoped || SEGMENT.test(parts[1] ?? '');
+	return !scoped || (parts.length > 1 && SEGMENT.test(parts[1] as string));
 }
 
 function findDynamicImport(value: unknown): Node | null {

@@ -12,7 +12,7 @@ import { between, int, oneIn, some } from './rng.js';
 export type Model = { blocks: { kind: Block['kind']; text: string }[]; text: string[] };
 
 type Piece = { src: string; text: string };
-type Chunk = { src: string; kind: Block['kind'] | null; text: string };
+type Chunk = { src: string; kind: Block['kind']; text: string } | { src: string; kind: null };
 
 /** Words that look like code or markup but are plain text. None starts a block or touches a delimiter. */
 const WORDS = ['alpha', 'Beta', 'x1', 'café', '☃', '{x}', '}', '&copy;', '1 < 2', 'a_b', 'a|b', '#tag', 'tab\there', '!'];
@@ -40,10 +40,10 @@ const SCRIPT_BODY = [
 ];
 const CODE_LINES = ['', '  *a* <div>', '\t{x}  ', '# not a heading', '- not a list', '</script>'];
 
-const join = (pieces: Piece[], separator: string): Piece => ({
-	src: pieces.map((p) => p.src).join(separator),
-	text: pieces.map((p) => p.text).join(' ')
-});
+/** The model text of pieces: each one's text, separated by spaces. */
+const texts = (pieces: Piece[]): string => pieces.map((p) => p.text).join(' ');
+
+const join = (pieces: Piece[]): Piece => ({ src: pieces.map((p) => p.src).join(' '), text: texts(pieces) });
 
 const word = (next: Random): Piece => {
 	const value = pick(next, WORDS);
@@ -54,7 +54,7 @@ const word = (next: Random): Piece => {
 function run(next: Random, depth: number, inLink: boolean): Piece {
 	const first = word(next);
 	const middle = some(next, 0, 2, () => item(next, depth, inLink));
-	return join([first, ...middle, ...(middle.length > 0 ? [word(next)] : [])], ' ');
+	return join([first, ...middle, ...(middle.length > 0 ? [word(next)] : [])]);
 }
 
 function item(next: Random, depth: number, inLink: boolean): Piece {
@@ -83,7 +83,7 @@ function inline(next: Random, lines: number): Piece {
 		const separator = k < lines ? pick(next, ['\n', ' \n', '\n\t']) : ' ';
 		src += separator + (parts[k] as Piece).src;
 	}
-	return { src, text: join(parts, ' ').text };
+	return { src, text: texts(parts) };
 }
 
 function component(next: Random, locals: readonly string[]): Piece {
@@ -122,13 +122,13 @@ function block(next: Random, locals: readonly string[]): Chunk {
 		const ordered = oneIn(next, 2);
 		const items = some(next, 1, 3, () => inline(next, between(next, 1, 2)));
 		const src = items.map((entry, k) => (ordered ? `${k + 1}. ` : '- ') + entry.src).join('\n');
-		return { src, kind, text: join(items, ' ').text };
+		return { src, kind, text: texts(items) };
 	}
 	if (kind === 'quote') {
 		const paragraphs = some(next, 1, 2, () => inline(next, between(next, 1, 2)));
 		const prefix = () => pick(next, ['> ', '>']);
 		const src = paragraphs.map((para) => para.src.split('\n').map((row) => prefix() + row).join('\n')).join('\n>\n');
-		return { src, kind, text: join(paragraphs, ' ').text };
+		return { src, kind, text: texts(paragraphs) };
 	}
 	if (kind === 'codeBlock') {
 		const value = some(next, 0, 3, () => pick(next, CODE_LINES)).join('\n');
@@ -143,10 +143,10 @@ function block(next: Random, locals: readonly string[]): Chunk {
 
 function scriptChunk(next: Random): Chunk {
 	const open = pick(next, ['<script>', '<script lang="ts">', "<script\n  lang='ts'\n>"]);
-	return { src: `${open}\n${SCRIPT_BODY.join('\n')}\n</script>`, kind: null, text: '' };
+	return { src: `${open}\n${SCRIPT_BODY.join('\n')}\n</script>`, kind: null };
 }
 
-const STYLE: Chunk = { src: '<style>\n\tp { color: red; }\n</style>', kind: null, text: '' };
+const STYLE: Chunk = { src: '<style>\n\tp { color: red; }\n</style>', kind: null };
 
 /** The blocks of a document, plus a script and a style when `extras` is set, in a random order. */
 function chunks(next: Random, extras: boolean): Chunk[] {
@@ -187,7 +187,7 @@ export function validDocument(next: Random): { source: string; model: Model } {
 export function withInjection(next: Random, entry: Injection): { source: string; line: number; column: number } {
 	const list = chunks(next, false);
 	const index = entry.atEnd === true ? list.length : int(next, list.length + 1);
-	list.splice(index, 0, { src: entry.source, kind: null, text: '' });
+	list.splice(index, 0, { src: entry.source, kind: null });
 	const { source, lines } = assemble(next, list);
 	return { source: wrap(next, source).source, line: (lines[index] as number) + entry.line, column: entry.column };
 }

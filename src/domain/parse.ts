@@ -58,6 +58,7 @@ function fail(ctx: Context, pos: Pos, message: string): never {
 /** The index of the last start at or before `offset`, by binary search. */
 function locate(starts: number[], offset: number): number {
 	let low = 0;
+	// Stryker disable next-line ArithmeticOperator: equivalent; a start past the end is undefined, which compares false.
 	let high = starts.length - 1;
 	while (low < high) {
 		const mid = (low + high + 1) >> 1;
@@ -164,14 +165,13 @@ function parseInline(ctx: Context, lines: Line[]): Inline[] {
 	/** Reads `(url)` starting at `from`; returns the URL and the offset of the closing ")". */
 	const url = (start: number, from: number): [string, number] => {
 		if (src.charAt(from) !== '(') failAt(start, 'Expected "(" after "]": reference links are not supported.');
-		let k = from + 1;
-		while (k < src.length && src.charAt(k) !== ')') {
-			if (SPACE.test(src.charAt(k))) failAt(k, 'Expected no whitespace inside a URL.');
-			k++;
-		}
-		if (k === src.length) failAt(from, 'Expected a closing ")" for this URL.');
-		if (k === from + 1) failAt(from, 'Expected a URL inside "()".');
-		return [src.slice(from + 1, k), k];
+		const close = src.indexOf(')', from);
+		const href = src.slice(from + 1, close === -1 ? src.length : close);
+		const space = href.search(SPACE);
+		if (space !== -1) failAt(from + 1 + space, 'Expected no whitespace inside a URL.');
+		if (close === -1) failAt(from, 'Expected a closing ")" for this URL.');
+		if (href === '') failAt(from, 'Expected a URL inside "()".');
+		return [href, close];
 	};
 
 	while (i < src.length) {
@@ -364,7 +364,7 @@ function component(ctx: Context, index: number): [Block, number] {
 			props.set(prop, { kind: 'string', value: text.slice(o + 1, end), ...valuePos });
 			while (o <= end) advance();
 		} else if (quote === '{') {
-			const end = text.indexOf('}', o + 1);
+			const end = text.indexOf('}', o);
 			if (end === -1) fail(ctx, valuePos, 'Expected a closing "}".');
 			const inner = text.slice(o + 1, end).trim();
 			props.set(prop, expression(ctx, prop, inner, valuePos));
@@ -399,7 +399,7 @@ function componentChildren(ctx: Context, from: number, to: number): Inline[] {
 		.slice(from, to)
 		.split('\n')
 		.map((text, k): Line => ({ text, line: first.line + k, column: k === 0 ? first.column : 1 }));
-	if (lines[0]?.text === '') lines.shift();
+	if ((lines[0] as Line).text === '') lines.shift();
 	if (lines.length > 0 && BLANK.test((lines.at(-1) as Line).text)) lines.pop();
 	const blank = lines.find((line) => BLANK.test(line.text));
 	if (blank !== undefined) {
@@ -589,9 +589,8 @@ export function scanMarkdown(
 	const ctx: Context = { file, options, step: onStep, text, starts, firstLine, script: null, style: null, identifiers: [] };
 	const lines = rows.map((row, k): Line => ({ text: row, line: firstLine + k, column: 1 }));
 	const blocks = scanBlocks(ctx, lines, false);
-	const locals = new Set((ctx.script?.imports ?? []).map((binding) => binding.local));
 	for (const { name, pos } of ctx.identifiers) {
-		if (!locals.has(name)) fail(ctx, pos, `Expected "${name}" to be imported in the <script>.`);
+		if (ctx.script?.imports.some((binding) => binding.local === name) !== true) fail(ctx, pos, `Expected "${name}" to be imported in the <script>.`);
 	}
 	return { script: ctx.script, style: ctx.style, blocks };
 }

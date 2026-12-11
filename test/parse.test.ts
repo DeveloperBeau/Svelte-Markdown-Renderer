@@ -442,6 +442,7 @@ describe('parseMarkdown: inline', () => {
 		expect(fails('[a](b')).toEqual([1, 4, 'Expected a closing ")" for this URL.']);
 		expect(at('![a](b')).toEqual([1, 5]);
 		expect(at('[a](b\nc)')).toEqual([1, 6]);
+		expect(fails('[a](b\t')).toEqual([1, 6, 'Expected no whitespace inside a URL.']);
 	});
 
 	it('rejects a reference link', () => {
@@ -772,6 +773,76 @@ describe('parseMarkdown: script and style', () => {
 	});
 });
 
+describe('parseMarkdown: edge cases', () => {
+	it('only treats a leading pipe as a table', () => {
+		expect(blocks('a |')).toEqual([p(1, 1, t('a |'))]);
+		expect(at('| a')).toEqual([1, 1]);
+	});
+
+	it('rejects a link whose emphasis holds only an empty image', () => {
+		expect(at('[*![](i)*](x)')).toEqual([1, 1]);
+	});
+
+	it('names the problem with a lone delimiter', () => {
+		expect(fails('**')).toEqual([1, 1, 'Expected "*" to touch text: write "\\*" for a literal asterisk.']);
+	});
+
+	it('names image alt problems', () => {
+		expect(fails('a ![b')).toEqual([1, 3, 'Expected a closing "]" for this "[".']);
+		expect(fails('![a [b](c)')).toEqual([1, 5, 'Expected no "[" inside image alt text: write "\\[" for a literal one.']);
+	});
+
+	it('rejects a tag cut off at the end of the body', () => {
+		expect(fails('<Note')).toEqual([1, 1, 'Expected ">" or "/>" to end the <Note> tag.']);
+		expect(fails('<Note a')).toEqual([1, 1, 'Expected ">" or "/>" to end the <Note> tag.']);
+		expect(fails('<Note / >')).toEqual([1, 7, 'Expected ">" right after "/".']);
+	});
+
+	it('ends a prop name at a slash', () => {
+		expect(blocks('<Note a/>')).toEqual([
+			{ kind: 'component', name: 'Note', props: new Map([['a', { kind: 'boolean', value: true, line: 1, column: 7 }]]), children: null, line: 1, column: 1 }
+		]);
+	});
+
+	it('reads multi-digit and decimal numbers exactly', () => {
+		const [block] = blocks('<Note a={12} b={12.5} c={-0.25} />');
+		expect([...(block as { props: ReadonlyMap<string, { value: unknown }> }).props.values()].map((v) => v.value)).toEqual([12, 12.5, -0.25]);
+		expect(at('<Note a={x1.5} />')).toEqual([1, 9]);
+		expect(at('<Note a={1.5x} />')).toEqual([1, 9]);
+		expect(at('<Note a={1x} />')).toEqual([1, 9]);
+	});
+
+	it('allows a tab after a closing tag and rejects text after it', () => {
+		expect(doc('<style></style>\t').style).toBe('');
+		expect(at('<style></style> \tx')).toEqual([1, 18]);
+	});
+
+	it('trims a tab after the fence language', () => {
+		expect(blocks('```ts\t\nx\n```')).toEqual([{ kind: 'codeBlock', lang: 'ts', value: 'x', line: 1, column: 1 }]);
+	});
+
+	it('keeps an indented marker inside a paragraph as text', () => {
+		expect(blocks('a\n  - b')).toEqual([p(1, 1, t('a\n  - b'))]);
+	});
+
+	it('only rejects a marker that starts an indented list line', () => {
+		expect(blocks('- a\n  more - x')).toEqual([
+			{ kind: 'list', ordered: false, items: [[t('a\n  more - x')]], line: 1, column: 1 }
+		]);
+		expect(at('- a\n  10. b')).toEqual([2, 3]);
+	});
+
+	it('only rejects a whole line of = or - after a paragraph', () => {
+		expect(blocks('a\nb =\n=b')).toEqual([p(1, 1, t('a\nb =\n=b'))]);
+	});
+
+	it('only reads script and style tags at the start of a line', () => {
+		expect(at(' <script></script>')).toEqual([1, 2]);
+		expect(at(' <style></style>')).toEqual([1, 2]);
+		expect(fails('<style')).toEqual([1, 1, 'Expected a closing </style>.']);
+	});
+});
+
 describe('parseScript', () => {
 	const run = (element: string) => parseScript(element, 'post.md', 1);
 	const scriptFails = (element: string): [number, number, string] => {
@@ -815,6 +886,10 @@ describe('parseScript', () => {
 		expect(scriptFails('<script lang="ts">\nlet x: = 1;</script>')[2]).toMatch(/^Expected valid TypeScript: /);
 	});
 
+	it('reports body errors after a spread-out open tag', () => {
+		expect(scriptAt("<script\n  lang='ts'\n>\nfetch();</script>")).toEqual([6, 1]);
+	});
+
 	it('accepts an empty script', () => {
 		expect(run('<script></script>')).toEqual([]);
 		expect(run('<script lang="ts">\n</script>')).toEqual([]);
@@ -830,10 +905,12 @@ describe('parseScript', () => {
 		expect(scriptAt('<script lang="ts" generics="T"></script>')).toEqual([3, 19]);
 		expect(scriptAt('<script\n\nmodule></script>')).toEqual([5, 1]);
 		expect(scriptFails('<script lang="js"></script>')).toEqual([3, 9, 'Expected lang="ts", but found lang="js".']);
-		expect(scriptAt('<script lang=ts></script>')).toEqual([3, 9]);
-		expect(scriptAt('<script lang="ts\'></script>')).toEqual([3, 9]);
-		expect(scriptAt('<script lang></script>')).toEqual([3, 9]);
-		expect(scriptAt('<script lang="ts" lang="ts"></script>')).toEqual([3, 19]);
+		const quoted = 'Expected lang="ts" with a quoted value.';
+		expect(scriptFails('<script lang=ts></script>')).toEqual([3, 9, quoted]);
+		expect(scriptFails('<script lang="ts\'></script>')).toEqual([3, 9, quoted]);
+		expect(scriptFails('<script lang></script>')).toEqual([3, 9, quoted]);
+		expect(scriptFails('<script lang "ts"></script>')).toEqual([3, 9, quoted]);
+		expect(scriptFails('<script lang="ts" lang="ts"></script>')).toEqual([3, 19, 'Expected lang="ts" once.']);
 		expect(scriptFails('<script lang="ts" /></script>')).toEqual([3, 19, 'Expected ">" to end the <script> tag.']);
 	});
 
@@ -913,6 +990,7 @@ describe('parseScript', () => {
 		'@scope/Name',
 		'',
 		'a b',
+		'a#b',
 		'pkg\\x'
 	])('rejects the specifier %s', (from) => {
 		const quoted = JSON.stringify(from);

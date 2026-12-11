@@ -29,6 +29,14 @@ describe('scanMarkdown step counts', () => {
 		expect(steps('## h\n- x\n\n```\nq\n```')).toBe(6 + 1 + 1);
 	});
 
+	it('counts the lines of a style element and a rule', () => {
+		expect(steps('<style>\na\n</style>\n---')).toBe(3 + 1);
+	});
+
+	it('counts every component tag character after "<"', () => {
+		expect(steps('<A b="1" />')).toBe(10);
+	});
+
 	it('counts paragraph line joins as characters', () => {
 		expect(steps('a\nb')).toBe(2 + 3);
 	});

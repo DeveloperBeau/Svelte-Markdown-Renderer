@@ -10,6 +10,63 @@ import { INJECTIONS, wrap } from './injections.js';
 import { FIXED_SEEDS, prng, type Random } from './prng.js';
 import { between, int, oneIn, some } from './rng.js';
 
+const NAMES = [
+	'table row',
+	'setext heading (=)',
+	'setext heading (-)',
+	'heading level 1',
+	'heading level 4',
+	'quote holding a heading',
+	'lowercase HTML tag',
+	'inline HTML tag',
+	'HTML comment',
+	'svelte tag',
+	'reference link',
+	'link definition',
+	'autolink',
+	'hard break (spaces)',
+	'hard break (backslash)',
+	'nested list',
+	'empty list item',
+	'component mid-paragraph',
+	'text after a component',
+	'unclosed fence',
+	'fence info with two words',
+	'unclosed **',
+	'unclosed *',
+	'delimiter touching no text',
+	'unclosed [',
+	'unclosed code span',
+	'unclosed component',
+	'blank line in component children',
+	'nesting past 16',
+	'link with no text',
+	'link with only an empty image',
+	'prop expression (operator)',
+	'prop expression (call)',
+	'identifier not imported',
+	'identifier for href',
+	'bad prop name',
+	'reserved prop name',
+	'directive prop',
+	'spread prop',
+	'reserved component name',
+	'member component',
+	'second script',
+	'second style',
+	'script attribute',
+	'dynamic import',
+	'statement after an import',
+	'statement on the next line',
+	'code in a template literal',
+	'data: specifier',
+	'https: specifier',
+	'protocol-relative specifier',
+	'absolute specifier',
+	'built-in specifier',
+	'reserved import name'
+];
+
 const DOCS_PER_SEED = 40;
 
 function documents() {
@@ -115,6 +172,76 @@ describe('validDocument', () => {
 	});
 });
 
+describe('validDocument sources', () => {
+	it('match hand-written sources for three seeds', () => {
+		const sources = [1, 2, 3].flatMap((seed) => {
+			const next = prng(seed);
+			return [validDocument(next).source, validDocument(next).source];
+		});
+		expect(sources).toEqual([
+				"\uFEFF>[a|b *} {x} café* x1](./rel)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
+				"\uFEFF---\r\n\r\n\r\n<Note\r\n\tkind=\"plain\" level={true}\r\n\topen=\"</script>\" />\r\n\r\n<A_b\r\n\tlevel>\r\n**!**\r\ntab\there `\t[a](b)` ![x \\] y](mailto:a@b.c)\r\n</A_b>",
+				"[} **Beta \\` **1 < 2** a_b** {x}](x\\*y)\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](mailto:a@b.c) a|b tab\there*\r\n> **} a_b *#tag ![](x\\*y) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
+				"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](https://x.dev/a) a|b**\r\n\t*1 < 2* [!](./rel)\r\n\r\n---",
+				"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](./rel) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](mailto:a@b.c) a_b* #tag](./rel)",
+				">`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](./rel) ![logo *b*](/p?q=1#h)\n>\n> [a|b {x} \\] a|b](mailto:a@b.c) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\* 1 < 2](mailto:a@b.c)\n\n<script>\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n<Note kind={false} level='\"q\"' open>*Beta* \\*</Note>\n \t\n<style>\n\tp { color: red; }\n</style>\n\n\n<A_b level={1} kind={true}>`\t[a](b)` *tab\there*</A_b>",
+		]);
+	});
+
+	it('use every value from the generator pools', () => {
+		const all = documents()
+			.map((doc) => doc.source.replace(/\r\n/g, '\n'))
+			.join('\n\n');
+		const expected = [
+			'](https://x.dev/a)',
+			'](/p?q=1#h)',
+			'](./rel)',
+			'](mailto:a@b.c)',
+			'](x\\*y)',
+			'="plain"',
+			'="{x} }"',
+			'="\\ &copy;"',
+			'="</script>"',
+			'="it\'s"',
+			'={true}',
+			'={false}',
+			'=\'"q"\'',
+			'={1}',
+			'={-2}',
+			'={3.25}',
+			'={Icon}',
+			'={iconSize}',
+			'={data}',
+			'\n  *a* <div>\n',
+			'\n\t{x}  \n',
+			'\n# not a heading\n',
+			'\n- not a list\n',
+			'\n</script>\n```',
+			'```ts\n',
+			'```c++\n',
+			'````\n',
+			'```\n```',
+			"';\nimport "
+		];
+		expect(expected.filter((value) => !all.includes(value))).toEqual([]);
+		expect(all).toMatch(/<(?:Note|Callout2|A_b)[^<]*[^/]>\n[^<]/);
+		expect(all).toMatch(/<(?:Note|Callout2|A_b)[^\n<]*[^/]>[^\n<]/);
+		expect(all).toMatch(/\n\t(?:kind|level|open|href|value)[\s/>]/);
+	});
+
+	it('puts code blocks with blank lines and several lines in the model', () => {
+		const code = documents().flatMap((doc) => doc.model.blocks.filter((block) => block.kind === 'codeBlock'));
+		expect(code.some((block) => block.text !== '' && block.text.split('\n').includes(''))).toBe(true);
+		expect(code.some((block) => block.text.includes('\n'))).toBe(true);
+	});
+
+	it('places a script or style first and last', () => {
+		const sources = documents().map((doc) => doc.source.replace(/^\uFEFF/, ''));
+		expect(sources.some((s) => /^<(?:script|style)/.test(s))).toBe(true);
+		expect(sources.some((s) => /<\/(?:script|style)>$/.test(s))).toBe(true);
+	});
+});
+
 describe('withInjection', () => {
 	it.each(INJECTIONS.map((entry) => [entry.name, entry] as const))('places "%s" at its stated position', (_, entry) => {
 		const lines = new Set<number>();
@@ -145,8 +272,32 @@ describe('withInjection', () => {
 		}
 	});
 
-	it('lists injections with unique names and positions inside their source', () => {
-		expect(new Set(INJECTIONS.map((entry) => entry.name)).size).toBe(INJECTIONS.length);
+	it('places injections last as well as earlier', () => {
+		let last = 0;
+		for (const seed of FIXED_SEEDS) {
+			const next = prng(seed);
+			for (const entry of INJECTIONS.filter((e) => e.atEnd !== true)) {
+				const { source } = withInjection(next, entry);
+				if (source.replace(/\r\n/g, '\n').endsWith(entry.source)) last++;
+			}
+		}
+		expect(last).toBeGreaterThan(0);
+	});
+
+	it('lists every injection by name', () => {
+		expect(INJECTIONS.map((entry) => entry.name)).toEqual(NAMES);
+	});
+
+	it('alternates * and ** when nesting', () => {
+		const entry = INJECTIONS.find((e) => e.name === 'nesting past 16') as (typeof INJECTIONS)[0];
+		expect(entry.source.startsWith('*a **a *a **a ')).toBe(true);
+		expect(entry.source.endsWith('a b')).toBe(true);
+	});
+
+	it('lists injections with positions inside their source', () => {
+		expect(INJECTIONS.filter((entry) => entry.at === '').map((entry) => entry.name)).toEqual([
+			'blank line in component children'
+		]);
 		for (const entry of INJECTIONS) {
 			const row = entry.source.split('\n')[entry.line] as string;
 			expect(row.slice(entry.column - 1).startsWith(entry.at), entry.name).toBe(true);
