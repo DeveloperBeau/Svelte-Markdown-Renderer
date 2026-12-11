@@ -23,7 +23,9 @@ export default defineConfig({
 					name: 'integration',
 					include: ['test/**/*.integration.test.ts'],
 					fileParallelism: false,
-					globalSetup: ['test/setup/buildDist.ts']
+					globalSetup: ['test/setup/buildDist.ts'],
+					// Type tests read dist/*.d.ts, which the global setup builds first.
+					typecheck: { enabled: true, include: ['test/**/*.test-d.ts'], tsconfig: './tsconfig.json' }
 				}
 			}
 		]

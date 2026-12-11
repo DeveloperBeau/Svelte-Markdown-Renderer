@@ -62,3 +62,23 @@ jobs:
           if-no-files-found: ignore
           # Backstop: remove-mutation-reports.yml deletes it when the PR closes.
           retention-days: 1
+
+  # Path handling differs on Windows (drive letters, "\\" separators, a case-insensitive filesystem), so the unit
+  # and integration tests run there too. Coverage and mutation run only in the Linux job.
+  windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit and integration tests
+        run: npm test
+

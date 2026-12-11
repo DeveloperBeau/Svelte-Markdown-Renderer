@@ -144,7 +144,7 @@ describe('render fuzz: valid documents compile without warnings and render their
 				const nodes = applyLayout(doc.blocks, RULES(), FILE, limits);
 				const metadata = { title: some(next, 0, 4, () => pick(next, METADATA_TEXT)).join(' ') };
 				const { elements, tags } = elementMap(next, from);
-				const svelte = renderSvelte(doc, nodes, { elements, components, allowedSchemes: DEFAULT_SCHEMES, metadata }, FILE);
+				const svelte = renderSvelte(doc, nodes, { elements, components, allowedSchemes: DEFAULT_SCHEMES, urlProps: ['href', 'src'], metadata }, FILE);
 				return { source, model, metadata, svelte, tags };
 			});
 			for (const { svelte, tags } of cases) {

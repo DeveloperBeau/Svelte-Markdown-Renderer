@@ -17,7 +17,7 @@ function validLevel(level: number): boolean {
 }
 
 /** Throws a `MarkdownError` for the file "<options>" unless min and max are whole numbers in 1..6 with min <= max. */
-function checkOptions({ headingLevels: { min, max } }: ParseOptions): void {
+export function checkOptions({ headingLevels: { min, max } }: ParseOptions): void {
 	if (!validLevel(min) || !validLevel(max) || min > max) {
 		throw new MarkdownError(
 			'<options>',

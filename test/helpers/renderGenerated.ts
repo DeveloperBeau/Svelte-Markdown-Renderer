@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,11 +21,49 @@ export type Rendered = { body: string; warnings: string[]; runes: boolean; metad
 
 let folders: string[] = [];
 
-/** Writes `text` to a unique temp name beside `file`, then renames it into place, so readers never see a partial file. */
-async function writeAtomic(file: string, text: string): Promise<void> {
+/** Rename errors Windows gives when another writer holds or has just replaced the destination. */
+const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY', 'EEXIST']);
+const RETRIES = 5;
+
+/**
+ * Writes `text` to a unique temp name beside `file`, then renames it into place, so readers never see a partial
+ * file. Concurrent writers of a content-hashed file write the same text, but on Windows a rename onto a file
+ * another writer has open or just replaced fails with EPERM (or EACCES, EBUSY, EEXIST). Such a failure counts as
+ * success once `file` holds `text`; otherwise the rename is retried a few times. Reading `file` to check can be
+ * busy too, which also means trying again. The temp file is always removed.
+ */
+export async function writeAtomic(
+	file: string,
+	text: string,
+	move: (from: string, to: string) => Promise<void> = rename,
+	read: (file: string) => string = (path) => readFileSync(path, 'utf8')
+): Promise<void> {
+	/** Whether `file` already holds `text`; a busy read (Windows) counts as not yet, so the loop tries again. */
+	const holds = (): boolean => {
+		try {
+			return existsSync(file) && read(file) === text;
+		} catch (error) {
+			if (!BUSY.has(String((error as NodeJS.ErrnoException).code))) throw error;
+		}
+		return false;
+	};
 	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	await writeFile(temp, text);
-	await rename(temp, file);
+	try {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				await move(temp, file);
+				return;
+			} catch (error) {
+				if (!BUSY.has(String((error as NodeJS.ErrnoException).code))) throw error;
+				if (holds()) return;
+				if (attempt === RETRIES) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		}
+	} finally {
+		await rm(temp, { force: true });
+	}
 }
 
 /** The absolute path of a fixture, given the relative `from` that `fixture` returned. */

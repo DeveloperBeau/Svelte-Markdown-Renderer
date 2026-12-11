@@ -6,6 +6,7 @@ import type { LayoutNode, LayoutRule } from '../entities/layout.js';
 import { MarkdownError } from '../entities/MarkdownError.js';
 import type { Block, Inline, Pos, PropValue, ScriptImport } from '../entities/tree.js';
 import { COMPONENT, PROP, RESERVED_PROPS } from './component.js';
+import { shown } from './errors.js';
 
 /** What a layout's output is checked against: the heading range and the post's script imports. */
 export type LayoutLimits = { headingLevels: { min: number; max: number }; imports: readonly ScriptImport[] };
@@ -268,15 +269,6 @@ function layoutNode(c: Check, value: unknown, parent: Pos): LayoutNode {
 		});
 	}
 	return block(c, value, parent);
-}
-
-/** A thrown value as text, or a fixed text when showing it throws too. */
-function shown(error: unknown): string {
-	try {
-		return error instanceof Error ? error.message : String(error);
-	} catch {
-		return 'a value that could not be shown';
-	}
 }
 
 /** Calls `rule`, turning anything it throws other than a `MarkdownError` into one naming the file and the rule. */

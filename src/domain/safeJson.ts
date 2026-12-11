@@ -4,7 +4,8 @@
 
 import { MarkdownError } from '../entities/MarkdownError.js';
 
-const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
+/** Keys that safeJson rejects in an object, since they reach or replace an object's prototype. */
+export const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
 
 function fail(file: string, message: string): never {
 	throw new MarkdownError(file, 1, 1, message);

@@ -9,6 +9,7 @@ export default defineConfig({
 			'**/node_modules/**',
 			'**/*.fuzz.render.test.ts',
 			'**/*.integration.test.ts',
+			'**/*.test-d.ts',
 			'**/*.perf.test.ts'
 		]
 	}

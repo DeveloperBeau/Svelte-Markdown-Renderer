@@ -107,7 +107,8 @@ export function scriptParts(element: string, file: string, line: number): Script
 	return { lang, content: element.slice(i + 1, element.length - CLOSE.length), contentOffset: i + 1 };
 }
 
-function allowedSpecifier(from: string): boolean {
+/** True for a relative, alias or package specifier that is not a Node built-in and holds no "." or ".." package segment. */
+export function allowedSpecifier(from: string): boolean {
 	if (from.startsWith('./') || from.startsWith('../') || ALIAS.test(from)) return true;
 	const parts = from.split('/');
 	const scoped = from.startsWith('@');

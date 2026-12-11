@@ -14,11 +14,6 @@ import { checkUrl } from './url.js';
 
 /** The prefix of every generated local name; posts may not import a name that starts with it. */
 const PREFIX = 'Smr__';
-/** Component props checked as URLs, and which scheme list each is checked against. */
-const URL_PROPS: ReadonlyMap<string, 'link' | 'image'> = new Map([
-	['href', 'link'],
-	['src', 'image']
-]);
 
 /** The render state: the generated imports by local name, each with its import line. */
 type Context = { file: string; options: RenderOptions; imports: readonly ScriptImport[]; used: Map<string, string> };
@@ -151,8 +146,9 @@ function propValue(c: Context, at: Pos, name: string, value: PropValue): string 
 			`Expected a prop name matching ${PROP} other than children, __proto__, constructor or prototype, but found ${JSON.stringify(name)}.`
 		);
 	}
-	const schemes = URL_PROPS.get(name);
-	if (schemes !== undefined) {
+	// A prop named in urlProps is checked as a URL: `src` against the image schemes, any other name against links.
+	if (c.options.urlProps.includes(name)) {
+		const schemes = name === 'src' ? 'image' : 'link';
 		if (value.kind === 'identifier') {
 			fail(c, value, `Expected a string for "${name}": a URL prop can not be checked when it is an identifier.`);
 		}

@@ -42,7 +42,8 @@ function scratch(pathsText: string, base: Record<string, string>, change: Record
 const ranges = (dir: string) =>
 	execFileSync('bash', ['.github/scripts/mutate-ranges.sh', 'HEAD~1'], { cwd: dir, encoding: 'utf8' }).trim();
 
-describe('mutate-ranges.sh', () => {
+// The script runs only in the Linux CI job; Windows has no dependable bash on PATH for execFile.
+describe.skipIf(process.platform === 'win32')('mutate-ranges.sh', () => {
 	it('prints ranges for the changed lines of selected files only', () => {
 		const dir = scratch(
 			'# comment\n\nsrc/*.ts\n!*.test.ts\n',

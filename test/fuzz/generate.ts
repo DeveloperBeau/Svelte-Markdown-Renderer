@@ -85,8 +85,6 @@ export const URL_POOLS: Readonly<Record<PoolName, UrlPool>> = {
 	}
 };
 
-/** The pool the document being generated draws from; set for the length of one `validDocument` call. */
-let pool: UrlPool = URL_POOLS.render;
 const NUMBERS: readonly [string, number][] = [
 	['1', 1],
 	['-2', -2],
@@ -132,14 +130,14 @@ function sequence(pieces: Piece[], separator: (k: number) => readonly [string, s
 const SPACE: readonly [string, string] = [' ', ' '];
 
 /** A run of items separated by spaces that starts and ends with a word, so delimiters around it touch text. */
-function run(next: Random, depth: number, inLink: boolean): Piece {
+function run(next: Random, pool: UrlPool, depth: number, inLink: boolean): Piece {
 	const first = plain(pick(next, WORDS));
-	const middle = some(next, 0, 2, () => item(next, depth, inLink));
+	const middle = some(next, 0, 2, () => item(next, pool, depth, inLink));
 	const last = middle.length > 0 ? [plain(pick(next, WORDS))] : [];
 	return sequence([first, ...middle, ...last], () => SPACE);
 }
 
-function item(next: Random, depth: number, inLink: boolean): Piece {
+function item(next: Random, pool: UrlPool, depth: number, inLink: boolean): Piece {
 	const choice = int(next, depth >= 3 ? 3 : 7);
 	if (choice === 0) return plain(pick(next, WORDS));
 	if (choice === 1) return pick(next, ESCAPES);
@@ -153,23 +151,23 @@ function item(next: Random, depth: number, inLink: boolean): Piece {
 		return { src: `![${alt}](${url})`, nodes: [{ kind: 'image', src: url, alt: value }] };
 	}
 	if (choice === 4 && !inLink) {
-		const inner = run(next, depth + 1, true);
+		const inner = run(next, pool, depth + 1, true);
 		const url = pick(next, pool.link);
 		return { src: `[${inner.src}](${url})`, nodes: [{ kind: 'link', href: url, children: inner.nodes }] };
 	}
 	const strong = choice === 5;
-	const inner = run(next, depth + 1, inLink);
+	const inner = run(next, pool, depth + 1, inLink);
 	const delimiter = strong ? '**' : '*';
 	return { src: delimiter + inner.src + delimiter, nodes: [{ kind: strong ? 'strong' : 'em', children: inner.nodes }] };
 }
 
 /** Inline content over `lines` lines. A line may end with one ignored space or the next may start with a tab. */
-function inline(next: Random, lines: number): Piece {
-	const parts = some(next, lines, lines + 2, () => item(next, 0, false));
+function inline(next: Random, pool: UrlPool, lines: number): Piece {
+	const parts = some(next, lines, lines + 2, () => item(next, pool, 0, false));
 	return sequence(parts, (k) => (k < lines ? pick(next, BREAKS) : SPACE));
 }
 
-function prop(next: Random, name: string, locals: readonly string[]): [string, [string, ModelProp]] {
+function prop(next: Random, pool: UrlPool, name: string, locals: readonly string[]): [string, [string, ModelProp]] {
 	const sort = int(next, locals.length > 0 && name !== 'href' ? 6 : 5);
 	if (sort === 0) {
 		const value = pick(next, name === 'href' ? pool.href : STRINGS);
@@ -189,15 +187,15 @@ function prop(next: Random, name: string, locals: readonly string[]): [string, [
 	return [`={${local}}`, [name, { kind: 'identifier', name: local }]];
 }
 
-function component(next: Random, locals: readonly string[]): Chunk {
+function component(next: Random, pool: UrlPool, locals: readonly string[]): Chunk {
 	const name = pick(next, NAMES);
 	const names = [...new Set(some(next, 0, 3, () => pick(next, PROPS)))];
-	const props = names.map((prop_) => prop(next, prop_, locals));
+	const props = names.map((prop_) => prop(next, pool, prop_, locals));
 	const open = `<${name}${props.map(([src], k) => pick(next, [' ', '\n\t']) + (names[k] as string) + src).join('')}`;
 	const model = props.map(([, entry]) => entry);
 	const shape = int(next, 3);
 	if (shape === 0) return { src: `${open} />`, block: { kind: 'component', name, props: model, children: null } };
-	const children = inline(next, shape);
+	const children = inline(next, pool, shape);
 	const body = shape === 1 ? children.src : `\n${children.src}\n`;
 	return { src: `${open}>${body}</${name}>`, block: { kind: 'component', name, props: model, children: children.nodes } };
 }
@@ -205,25 +203,25 @@ function component(next: Random, locals: readonly string[]): Chunk {
 type Kind = Block['kind'];
 
 /** One maker per block kind; the document draws kinds from these keys. */
-const MAKERS: Record<Kind, (next: Random, locals: readonly string[]) => Chunk> = {
-	heading(next) {
+const MAKERS: Record<Kind, (next: Random, pool: UrlPool, locals: readonly string[]) => Chunk> = {
+	heading(next, pool) {
 		const level = between(next, 2, 3);
-		const content = inline(next, 1);
+		const content = inline(next, pool, 1);
 		return { src: `${'#'.repeat(level)} ${content.src}`, block: { kind: 'heading', level, children: content.nodes } };
 	},
-	paragraph(next) {
-		const content = inline(next, between(next, 1, 3));
+	paragraph(next, pool) {
+		const content = inline(next, pool, between(next, 1, 3));
 		return { src: content.src, block: { kind: 'paragraph', children: content.nodes } };
 	},
-	list(next) {
+	list(next, pool) {
 		const ordered = oneIn(next, 2);
 		const count = ordered && oneIn(next, 4) ? between(next, 10, 11) : between(next, 1, 3);
-		const items = Array.from({ length: count }, () => inline(next, between(next, 1, 2)));
+		const items = Array.from({ length: count }, () => inline(next, pool, between(next, 1, 2)));
 		const src = items.map((entry, k) => (ordered ? `${k + 1}. ` : '- ') + entry.src).join('\n');
 		return { src, block: { kind: 'list', ordered, items: items.map((entry) => entry.nodes) } };
 	},
-	quote(next) {
-		const paragraphs = some(next, 1, 2, () => inline(next, between(next, 1, 2)));
+	quote(next, pool) {
+		const paragraphs = some(next, 1, 2, () => inline(next, pool, between(next, 1, 2)));
 		const prefix = () => pick(next, ['> ', '>']);
 		const src = paragraphs.map((para) => para.src.split('\n').map((row) => prefix() + row).join('\n')).join('\n>\n');
 		const children = paragraphs.map((para): ModelBlock => ({ kind: 'paragraph', children: para.nodes }));
@@ -258,13 +256,13 @@ const STYLE: Chunk = { src: '<style>\n\t:global(p) { color: red; }\n</style>', b
  * The blocks of a document, plus a script and a style when `extras` is set, in a random order. A list never
  * follows a list, since a blank line between two lists of one kind is rejected.
  */
-function chunks(next: Random, extras: boolean): Chunk[] {
+function chunks(next: Random, pool: UrlPool, extras: boolean): Chunk[] {
 	const withScript = extras && oneIn(next, 2);
 	const list: Chunk[] = [];
 	let previous: Kind | null = null;
 	for (let k = between(next, 1, 6); k > 0; k--) {
 		const kind: Kind = pick(next, previous === 'list' ? AFTER_LIST : KINDS);
-		list.push(MAKERS[kind](next, withScript ? LOCALS : []));
+		list.push(MAKERS[kind](next, pool, withScript ? LOCALS : []));
 		previous = kind;
 	}
 	const insert = (chunk: Chunk) => list.splice(int(next, list.length + 1), 0, chunk);
@@ -290,19 +288,14 @@ function assemble(next: Random, list: Chunk[]): { source: string; lines: number[
  * the renderer's default checks; the `parse` pool adds URLs only the parser accepts.
  */
 export function validDocument(next: Random, poolName: PoolName = 'render'): { source: string; model: Model } {
-	pool = URL_POOLS[poolName];
-	try {
-		const list = chunks(next, true);
-		const blocks = list.flatMap((chunk) => (chunk.block === null ? [] : [chunk.block]));
-		return { source: wrap(next, assemble(next, list).source).source, model: { blocks, text: blocks.map(blockText) } };
-	} finally {
-		pool = URL_POOLS.render;
-	}
+	const list = chunks(next, URL_POOLS[poolName], true);
+	const blocks = list.flatMap((chunk) => (chunk.block === null ? [] : [chunk.block]));
+	return { source: wrap(next, assemble(next, list).source).source, model: { blocks, text: blocks.map(blockText) } };
 }
 
-/** A valid document (without a script or style) with one injected construct, and where parsing must fail. */
+/** A valid document (without a script or style, with render-pool URLs) with one injected construct, and where parsing must fail. */
 export function withInjection(next: Random, entry: Injection): { source: string; line: number; column: number } {
-	const list = chunks(next, false);
+	const list = chunks(next, URL_POOLS.render, false);
 	const index = entry.atEnd === true ? list.length : int(next, list.length + 1);
 	list.splice(index, 0, { src: entry.source, block: null });
 	const { source, lines } = assemble(next, list);

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkRings, RANKS, ringOf, type Files, type Ring } from './helpers/ringCheck.js';
 import { fuzzIterations, fuzzSeeds, pick, runSeeded, type Random } from './fuzz/prng.js';
@@ -78,6 +78,27 @@ describe('ring check: failures', () => {
 
 	it('reports each dynamic import, including spaced ones', () => {
 		expect(rules({ 'src/domain/a.ts': "import('a'); import ('b');" })).toEqual(['dynamic-import', 'dynamic-import']);
+	});
+
+	it('lets vitePlugin import exactly createFilter and isFileLoadingAllowed from vite at runtime, plus any type', () => {
+		const file = 'src/infrastructure/vitePlugin.ts';
+		expect(rules({ [file]: "import { createFilter, isFileLoadingAllowed } from 'vite';" })).toEqual([]);
+		expect(rules({ [file]: "import { createFilter } from 'vite';\nimport { isFileLoadingAllowed } from 'vite';" })).toEqual([]);
+		expect(rules({ [file]: "import { createFilter, type Plugin } from 'vite';\nimport type { Rollup } from 'vite';" })).toEqual([]);
+	});
+
+	it.each([
+		["import { createFilter, build } from 'vite';", 'runtime import of build from vite'],
+		["import { createFilter as build, isFileLoadingAllowed } from 'vite';\nimport { loadEnv as isFileLoadingAllowed2 } from 'vite';", 'runtime import of loadEnv from vite'],
+		["import vite from 'vite';", 'runtime import of default from vite'],
+		["import * as vite from 'vite';", 'runtime import of * from vite'],
+		["import 'vite';", 'runtime import of vite for its side effects'],
+		["export { createFilter } from 'vite';", 'runtime re-export from vite'],
+		["import { createFilter } from 'vite/internal';", 'runtime import of vite/internal']
+	])('reports %j in vitePlugin', (source, detail) => {
+		expect(checkRings({ 'src/infrastructure/vitePlugin.ts': source })).toEqual([
+			{ file: 'src/infrastructure/vitePlugin.ts', rule: 'runtime-import', detail }
+		]);
 	});
 
 	it('reports a runtime vite import outside vitePlugin', () => {
@@ -560,7 +581,7 @@ function makeGraph(next: Random) {
 		for (let e = 0; e < edges; e++) {
 			if (next() < 0.5) lines.push(pick(next, NOISE));
 			const target = pick(next, paths);
-			const rel = relative(join('/', path, '..'), join('/', target)).replace(/\.ts$/, '.js');
+			const rel = posix.relative(posix.join('/', path, '..'), posix.join('/', target)).replace(/\.ts$/, '.js');
 			lines.push(pick(next, SYNTAX)(rel.startsWith('.') ? rel : `./${rel}`));
 			if (next() < 0.5) lines.push(pick(next, NOISE));
 			if (RANKS[ringOf(target) as Ring] > RANKS[ringOf(path) as Ring]) outward.push(`${path} -> ${target}`);

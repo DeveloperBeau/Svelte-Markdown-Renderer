@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { cleanupRenders, fixture, fixtureFile, renderFolders, renderGenerated, TMP_ROOT, useRenderCleanup } from './renderGenerated.js';
+import { cleanupRenders, fixture, fixtureFile, renderFolders, renderGenerated, TMP_ROOT, useRenderCleanup, writeAtomic } from './renderGenerated.js';
 
 useRenderCleanup();
 
@@ -134,5 +135,101 @@ describe('renderGenerated', () => {
 		expect(new Set(renderFolders()).size).toBe(2);
 		await cleanupRenders();
 		expect(renderFolders()).toEqual([]);
+	});
+});
+
+describe('writeAtomic', () => {
+	const dir = join(TMP_ROOT, `atomic-${randomUUID()}`);
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+	const failure = (code: string) => Object.assign(new Error(`${code}: rename`), { code });
+
+	it.each(['EPERM', 'EACCES', 'EBUSY', 'EEXIST'])('treats %s as success when the file already holds the text, and removes the temp file', async (code) => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, `same-${code}.js`);
+		writeFileSync(file, 'text');
+		const move = async () => {
+			throw failure(code);
+		};
+		await writeAtomic(file, 'text', move);
+		expect(readdirSync(dir).filter((name) => name.startsWith(`same-${code}`))).toEqual([`same-${code}.js`]);
+	});
+
+	it('retries a busy rename while the file holds other text, then succeeds', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'retry.js');
+		writeFileSync(file, 'old');
+		let calls = 0;
+		const move = async (from: string, to: string) => {
+			calls++;
+			if (calls < 3) throw failure('EPERM');
+			await rename(from, to);
+		};
+		await writeAtomic(file, 'new', move);
+		expect(calls).toBe(3);
+		expect(readFileSync(file, 'utf8')).toBe('new');
+		expect(readdirSync(dir).filter((name) => name.startsWith('retry'))).toEqual(['retry.js']);
+	});
+
+	it('gives up after five busy renames, and when the file is missing, removing the temp file', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'stuck.js');
+		let calls = 0;
+		const move = async () => {
+			calls++;
+			throw failure('EPERM');
+		};
+		await expect(writeAtomic(file, 'text', move)).rejects.toThrow('EPERM: rename');
+		expect(calls).toBe(5);
+		expect(readdirSync(dir).filter((name) => name.startsWith('stuck'))).toEqual([]);
+	});
+
+	it('retries when reading the file to compare is busy too, and succeeds once it reads the same text', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'busy-read.js');
+		writeFileSync(file, 'text');
+		let reads = 0;
+		const move = async () => {
+			throw failure('EPERM');
+		};
+		const read = (path: string) => {
+			reads++;
+			if (reads < 3) throw failure('EBUSY');
+			return readFileSync(path, 'utf8');
+		};
+		await writeAtomic(file, 'text', move, read);
+		expect(reads).toBe(3);
+		expect(readdirSync(dir).filter((name) => name.startsWith('busy-read'))).toEqual(['busy-read.js']);
+	});
+
+	it('rethrows any other error from reading the file to compare, removing the temp file', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'bad-read.js');
+		writeFileSync(file, 'text');
+		const move = async () => {
+			throw failure('EPERM');
+		};
+		const read = () => {
+			throw failure('EIO');
+		};
+		await expect(writeAtomic(file, 'text', move, read)).rejects.toThrow('EIO: rename');
+		expect(readdirSync(dir).filter((name) => name.startsWith('bad-read'))).toEqual(['bad-read.js']);
+	});
+
+	it('rethrows any other rename error at once, removing the temp file', async () => {
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, 'other.js');
+		writeFileSync(file, 'text');
+		let calls = 0;
+		const move = async () => {
+			calls++;
+			throw failure('ENOSPC');
+		};
+		await expect(writeAtomic(file, 'text', move)).rejects.toThrow('ENOSPC: rename');
+		expect(calls).toBe(1);
+		const noCode = async () => {
+			throw new Error('plain');
+		};
+		await expect(writeAtomic(file, 'text', noCode)).rejects.toThrow('plain');
+		expect(readdirSync(dir).filter((name) => name.startsWith('other'))).toEqual(['other.js']);
 	});
 });

@@ -288,13 +288,13 @@ describe('validDocument URLs', () => {
 		expect(render.filter(([, url]) => url.includes('\\') || url.startsWith('//'))).toEqual([]);
 	});
 
-	it('lists the pools, and resets to the render pool after a parse-pool document', () => {
+	it('lists the pools, and a parse-pool document leaves later render-pool output unchanged', () => {
 		expect(URL_POOLS.parse.image).toEqual([...URL_POOLS.render.image, 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
 		expect(URL_POOLS.parse.link).toEqual(URL_POOLS.parse.image);
 		expect(URL_POOLS.render.link).toEqual([...URL_POOLS.render.image, 'mailto:a@b.c']);
 		expect(URL_POOLS.render.href).toEqual(['plain', '{x} }', '</script>', "it's"]);
 		expect(URL_POOLS.parse.href).toEqual(['plain', '{x} }', '\\ &copy;', '</script>', "it's", 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
-		// withInjection sets no pool, so it shows which pool is left in place after a parse-pool document.
+		// withInjection always draws from the render pool, so a parse-pool document before it must not change it.
 		const injected = () => {
 			const next = prng(11);
 			return Array.from({ length: 40 }, () => withInjection(next, INJECTIONS[0] as (typeof INJECTIONS)[0]).source);
