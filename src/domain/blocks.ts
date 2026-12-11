@@ -163,7 +163,7 @@ function list(ctx: Context, lines: Line[], index: number): [Block, number] {
 	while (after < lines.length && BLANK.test((lines[after] as Line).text)) after++;
 	if (after < lines.length) {
 		const resumed = (lines[after] as Line).text;
-		const marker = LIST.exec(resumed);
+		const marker = lineKind(resumed) === 'list' ? LIST.exec(resumed) : null;
 		if (/^[ \t]/.test(resumed) || (marker !== null && marker[0].startsWith('-') !== ordered)) {
 			fail(ctx, lines[i] as Line, 'Expected no blank line inside a list: it would split the list in two.');
 		}

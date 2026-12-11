@@ -36,7 +36,7 @@ describe('prng', () => {
 
 describe('fuzzSeeds and fuzzIterations', () => {
 	it('keeps the fixed seed list', () => {
-		expect(FIXED_SEEDS).toEqual([1, 2, 3, 0xc0ffee, 0xdeadbeef]);
+		expect(FIXED_SEEDS).toEqual([1, 2, 3, 0xc0ffee, 0xdeadbeef, 1576477447]);
 	});
 
 	it('adds one random seed to the fixed seeds', () => {
