@@ -55,6 +55,14 @@ describe('mutation report cleanup', () => {
 			expect(wf).toContain('actions/runs/$run/artifacts');
 		});
 
+		it('finds the runs of this pull request by event and head branch, across every page', () => {
+			const call = wf.slice(wf.indexOf('runs=$('), wf.indexOf('for run in'));
+			expect(call).toContain('--paginate');
+			expect(call).toContain('"repos/$GH_REPO/actions/runs"');
+			expect(call).toContain('-f event=pull_request');
+			expect(call).toContain('-f branch="$HEAD_BRANCH"');
+		});
+
 		it('fails the job when a call fails', () => {
 			expect(wf).toContain('set -euo pipefail');
 		});
@@ -76,9 +84,19 @@ describe('mutation report cleanup', () => {
 	});
 });
 
+/** One job of ci.yml, from its key to the next job or the end of the file. */
+function ciJob(ci: string, name: string): string {
+	const start = ci.indexOf(`\n  ${name}:\n`);
+	const rest = ci.slice(start + 1);
+	const next = rest.slice(1).search(/^  [\w-]+:$/m);
+	return next === -1 ? rest : rest.slice(0, next + 1);
+}
+
+const linuxUses = (ci: string) => [...ciJob(ci, 'test').matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+
 describe('windows job in ci.yml', () => {
 	const ci = read('ci.yml');
-	const job = ci.slice(ci.indexOf('\n  windows:'));
+	const job = ciJob(ci, 'windows');
 
 	it('exists and runs on windows-latest for pull requests', () => {
 		expect(ci).toContain('\n  windows:\n');
@@ -97,13 +115,46 @@ describe('windows job in ci.yml', () => {
 	});
 
 	it('uses the same pinned checkout and setup-node as the Linux job', () => {
-		const uses = (text: string) => [...text.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
-		const linux = uses(ci.slice(0, ci.indexOf('\n  windows:')));
-		const windows = uses(job);
+		const windows = [...job.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
 		expect(windows).toHaveLength(2);
 		for (const action of windows) {
 			expect(action).toMatch(/@[0-9a-f]{40}$/);
-			expect(linux).toContain(action);
+			expect(linuxUses(ci)).toContain(action);
+		}
+	});
+});
+
+describe('node-22 job in ci.yml', () => {
+	const ci = read('ci.yml');
+	const job = ciJob(ci, 'node-22');
+
+	it('exists and runs on ubuntu-latest for every push and pull request', () => {
+		expect(ci).toContain('\n  node-22:\n');
+		expect(job).toMatch(/^\s+runs-on: ubuntu-latest$/m);
+		expect(job).not.toMatch(/^\s+if:/m);
+	});
+
+	it('tests the oldest Node that engines allows', () => {
+		const engines = (JSON.parse(readFileSync(join(dir, '..', '..', 'package.json'), 'utf8')) as { engines: { node: string } }).engines;
+		expect(engines.node).toBe('>=22.12');
+		expect(job).toMatch(/^\s+node-version: 22\.12$/m);
+	});
+
+	it('installs without scripts, then builds and runs the unit and integration tests', () => {
+		const steps = ['run: npm ci --ignore-scripts', 'run: npm run build', 'run: npm test'];
+		const at = steps.map((step) => job.indexOf(step));
+		expect(at.every((index) => index > 0)).toBe(true);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		expect(job).not.toContain('stryker');
+		expect(job).not.toContain('coverage');
+	});
+
+	it('uses the same pinned checkout and setup-node as the Linux job', () => {
+		const uses = [...job.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+		expect(uses).toHaveLength(2);
+		for (const action of uses) {
+			expect(action).toMatch(/@[0-9a-f]{40}$/);
+			expect(linuxUses(ci)).toContain(action);
 		}
 	});
 });
