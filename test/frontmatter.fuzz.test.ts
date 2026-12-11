@@ -189,6 +189,11 @@ describe('safeJson fuzz: an invalid value injected at a random depth is rejected
 		() => ({ leaf: new Map(), message: /plain data/ }),
 		(next) => ({ leaf: { [pick(next, ['constructor', 'prototype'])]: 1 }, message: /which is reserved/ }),
 		() => ({ leaf: JSON.parse('{"__proto__":1}') as unknown, message: /"__proto__"/ }),
+		() => ({
+			leaf: Object.defineProperty({}, 'g', { get: () => 'safe', enumerable: true }),
+			extra: 'g',
+			message: /getter or setter/
+		}),
 		() => {
 			const loop: Record<string, unknown> = {};
 			loop.self = loop;

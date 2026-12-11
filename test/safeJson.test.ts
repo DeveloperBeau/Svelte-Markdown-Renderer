@@ -107,6 +107,23 @@ describe('safeJson rejects', () => {
 		throws({ [Symbol('s')]: 1 }, /symbol keys at the top level/);
 		throws([Object.assign([1], { [Symbol('s')]: 1 })], /symbol keys at "\[0\]"/);
 	});
+	it('a getter, which could return different values on each read', () => {
+		let reads = 0;
+		const sneaky = {
+			get a() {
+				return reads++ === 0 ? 'safe' : '</script>';
+			}
+		};
+		throws(sneaky, /at "a".*getter or setter/);
+		expect(reads).toBe(0);
+		throws({ n: { get b() { return 1; } } }, /at "n\.b".*getter or setter/);
+	});
+	it('a setter-only property', () => {
+		throws({ set s(_v: number) {} }, /at "s".*getter or setter/);
+	});
+	it('an accessor on an array element', () => {
+		throws(Object.defineProperty([0, 1], '1', { get: () => 1, enumerable: true }), /at "\[1\]".*getter or setter/);
+	});
 	it('names the path of the offender', () => {
 		throws({ a: { b: [1, 2, { c: undefined }] } }, /found undefined/);
 		throws({ a: { b: [1, 2, { c: undefined }] } }, /at "a\.b\[2\]\.c"/);

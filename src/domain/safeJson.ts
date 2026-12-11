@@ -41,6 +41,13 @@ function checkData(value: unknown, file: string, ancestors: Set<object>, path: s
 	if (Object.getOwnPropertyNames(value).length !== keys.length + (isArray ? 1 : 0)) {
 		fail(file, `Expected only enumerable properties at ${where}, but a hidden one would be dropped.`);
 	}
+	for (const key of keys) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key) as PropertyDescriptor;
+		if (descriptor.get !== undefined || descriptor.set !== undefined) {
+			const at = isArray ? `${path}[${key}]` : path === '' ? key : `${path}.${key}`;
+			fail(file, `Expected a plain value at ${describePath(at)}, but it is a getter or setter, which can change between reads.`);
+		}
+	}
 	ancestors.add(value);
 	if (isArray) {
 		if (keys.length !== value.length) fail(file, `Expected a dense array at ${where}, but it has holes or extra properties.`);
