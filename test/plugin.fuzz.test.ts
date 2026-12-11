@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { dirname, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { describe, expect, it, vi } from 'vitest';
 import { metadataId, svelteMarkdown } from '../src/infrastructure/vitePlugin.js';
@@ -93,6 +93,18 @@ describe('plugin fuzz: query-less .md ids outside include always throw "not in i
 	}
 });
 
+/** Segment shapes that glob matching may read differently for include and exclude, put between two folders. */
+const SLASHES = ['/', '/', '/', '//', '/./', '/x/../', '/drafts/../', '/../posts/', '///'];
+
+/**
+ * The oracle: a path is included only when it is already normalised (so "//", "." and ".." forms are judged as
+ * the gate judges them, never by a regex that reads them differently) and then sits under src/posts but not
+ * src/posts/drafts, ending in ".md" with no "?", "#" or "\0".
+ */
+function oracle(file: string): boolean {
+	return posix.normalize(file) === file && /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file);
+}
+
 /** Endings and insertions that try to make a path look like an included .md file. */
 const TRICKS = ['', '.md', '?.md', '#.md', '\0.md', '.md?metadata', '.md#x', '.txt', '.md.smr-metadata.js', '/../x.md', '.MD'];
 
@@ -101,18 +113,17 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 	(made.configResolved as (config: ResolvedConfig) => void)({ root: ROOT } as ResolvedConfig);
 	const load = (made.load as unknown as Hook).handler;
 	const watch = { ...context, addWatchFile() {} };
-	const drawn = { included: 0, refused: 0 };
+	const drawn = { included: 0, refused: 0, unnormalised: 0 };
 
 	for (const seed of fuzzSeeds()) {
 		it(`seed ${seed}`, async () => {
 			const ids: { file: string; included: boolean }[] = [];
 			runSeeded(seed, fuzzIterations(), (next) => {
 				const under = pick(next, [ROOT, `${ROOT}/src/posts`, `${ROOT}/src/posts/drafts`, `${ROOT}/src`, '/etc', '/other/src/posts']);
-				const base = path(next, under);
+				const base = path(next, under).replace(/\//g, () => (oneIn(next, 4) ? pick(next, SLASHES) : '/'));
 				const trick = pick(next, TRICKS);
 				const file = oneIn(next, 3) ? base.slice(0, -'.md'.length) + trick : base + trick;
-				const included = /^\/proj\/src\/posts\/(?!drafts\/)[^?#\0]*\.md$/.test(file) && !file.includes('/../');
-				ids.push({ file, included });
+				ids.push({ file, included: oracle(file) });
 			});
 			for (const { file, included } of ids) {
 				reads.length = 0;
@@ -123,6 +134,8 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 					error = caught;
 				}
 				drawn[included ? 'included' : 'refused']++;
+				// An unnormalised path that a plain regex over posts/ would accept: the doubled-slash exclude bypass shape.
+				if (posix.normalize(file) !== file && /^\/proj\/src\/+posts\/.*\.md$/.test(file)) drawn.unnormalised++;
 				expect(reads, file).toEqual(included ? [file] : []);
 				if (!included) expect(error, file).toMatchObject({ id: '<metadata>' });
 			}
@@ -132,5 +145,6 @@ describe('plugin fuzz: forged metadata ids never reach readFile unless they name
 	it('drew included and refused ids along the way', () => {
 		expect(drawn.included).toBeGreaterThan(0);
 		expect(drawn.refused).toBeGreaterThan(0);
+		expect(drawn.unnormalised).toBeGreaterThan(0);
 	});
 });

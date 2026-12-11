@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readFile } from 'node:fs/promises';
+import { isAbsolute, posix } from 'node:path';
 import type { Plugin, Rollup } from 'vite';
 import { createFilter } from 'vite';
 import { MarkdownError } from '../entities/MarkdownError.js';
@@ -28,8 +29,11 @@ const MD = /\.md$/;
 const NOT_INCLUDED =
 	'Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.';
 
-/** The one error for a metadata id that is not an included `.md` file, so it reveals nothing about the path. */
+/** The one error for a metadata request or id that is not an included `.md` file, so it reveals nothing about the path. */
 const FORGED = 'Expected the metadata id of a file matched by include: ?metadata is only for included files.';
+/** The file named in errors about a refused path, in place of the path itself. */
+const METADATA_FILE = '<metadata>';
+const MARKDOWN_FILE = '<markdown>';
 
 type Matcher = (id: string) => boolean;
 type ErrorContext = { error(error: Rollup.RollupError): never };
@@ -67,21 +71,16 @@ export function rethrow(ctx: ErrorContext, error: unknown, id: string, source: s
 
 /**
  * Whether an absolute id is included: Vite's `createFilter` over the patterns, resolved against `root`, or the
- * predicate (only `true` counts) on ids that `exclude` keeps. A predicate that throws gives a `MarkdownError`
- * naming the id.
+ * predicate (only `true` counts) on ids that `exclude` keeps. A predicate that throws throws through.
  */
 function matcher<T>({ include, exclude }: MarkdownOptions<T>, root: string): Matcher {
 	if (typeof include !== 'function') return createFilter(include, exclude, { resolve: root });
 	const kept = createFilter(null, exclude, { resolve: root });
-	return (id) => {
-		if (!kept(id)) return false;
-		try {
-			return include(id) === true;
-		} catch (error) {
-			throw new MarkdownError(id, 1, 1, `Expected the include predicate to decide on this file, but it threw: ${shown(error)}`);
-		}
-	};
+	return (id) => kept(id) && include(id) === true;
 }
+
+/** What the gate decides for a path: included, refused, or refused because the include predicate threw. */
+type Verdict = { included: boolean; threw: string | null };
 
 /**
  * The Vite plugin. It compiles each query-less `.md` id matched by `include` to Svelte source for
@@ -92,16 +91,22 @@ function matcher<T>({ include, exclude }: MarkdownOptions<T>, root: string): Mat
 export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 	validateOptions(options);
 	let matches = matcher(options, process.cwd());
-	/** A plain `.md` path that include matches; false, never a throw, when the include predicate throws. */
-	const included = (file: string): boolean => {
-		if (!isMarkdownFile(file) || file.includes('#') || file.includes('\0')) return false;
+	/**
+	 * The gate every hook that touches a path goes through. A path passes only when it is absolute, already
+	 * normalised (no "//", "." or ".." segments, which glob matching reads differently for include and exclude),
+	 * ends in ".md", holds no "?", "#" or "\0", and include and exclude match it. Nothing here touches the file.
+	 */
+	const gate = (file: string): Verdict => {
+		const plain = isAbsolute(file) && posix.normalize(file) === file && isMarkdownFile(file);
+		if (!plain || file.includes('#') || file.includes('\0')) return { included: false, threw: null };
 		try {
-			return matches(file);
-		} catch {
-			// A throwing predicate counts as not included.
+			return { included: matches(file), threw: null };
+		} catch (error) {
+			return { included: false, threw: shown(error) };
 		}
-		return false;
 	};
+	/** Reports the one fixed error for a refused metadata request or id, naming no path and showing no frame. */
+	const refuse = (ctx: ErrorContext): never => rethrow(ctx, new MarkdownError(METADATA_FILE, 1, 1, FORGED), METADATA_FILE, null);
 	return {
 		name: NAME,
 		enforce: 'pre',
@@ -113,14 +118,10 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			async handler(source, importer) {
 				if (!METADATA_REQUEST.test(source)) return null;
 				const resolved = await this.resolve(source.slice(0, -METADATA_QUERY.length), importer, { skipSelf: true });
-				if (resolved === null) return null;
-				const file = resolved.id;
-				try {
-					if (!matches(file)) throw new MarkdownError(file, 1, 1, 'Expected a file matched by include: ?metadata is only for included files.');
-				} catch (error) {
-					rethrow(this, error, file, null);
-				}
-				return metadataId(file);
+				// Requests reach here over HTTP too (/@fs/<path>.md?metadata), so an unresolved or refused path gets the
+				// same fixed error, which says nothing about whether the file exists or what it holds.
+				if (resolved === null || !gate(resolved.id).included) return refuse(this);
+				return metadataId(resolved.id);
 			}
 		},
 		load: {
@@ -129,9 +130,14 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 				if (!id.startsWith(METADATA_PREFIX) || !id.endsWith(METADATA_SUFFIX)) return null;
 				const file = id.slice(METADATA_PREFIX.length, -METADATA_SUFFIX.length);
 				// Vite serves \0 ids over HTTP at /@id/__x00__..., so this id may be forged: the file is read only when it
-				// is an included .md file, and every other id gets one fixed error that says nothing about the path.
-				if (!included(file)) rethrow(this, new MarkdownError('<metadata>', 1, 1, FORGED), '<metadata>', null);
-				const source = await readFile(file, 'utf8');
+				// passes the gate, and every other id, or a read that fails, gets the one fixed error.
+				if (!gate(file).included) return refuse(this);
+				let source: string;
+				try {
+					source = await readFile(file, 'utf8');
+				} catch {
+					return refuse(this);
+				}
 				this.addWatchFile(file);
 				try {
 					return metadataModule(source, file, options);
@@ -144,8 +150,14 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 			filter: { id: { include: /\.md$/, exclude: [/\?/, /^\0/] } },
 			handler(code, id) {
 				if (!isMarkdownFile(id)) return null;
+				const { included, threw } = gate(id);
+				// A refused id is reported without its path or a frame, as in the other hooks.
+				if (threw !== null) {
+					const message = `Expected the include predicate to decide on this file, but it threw: ${threw}`;
+					return rethrow(this, new MarkdownError(MARKDOWN_FILE, 1, 1, message), MARKDOWN_FILE, null);
+				}
+				if (!included) return rethrow(this, new MarkdownError(MARKDOWN_FILE, 1, 1, NOT_INCLUDED), MARKDOWN_FILE, null);
 				try {
-					if (!matches(id)) throw new MarkdownError(id, 1, 1, NOT_INCLUDED);
 					return { code: compileMarkdown(code, id, options), map: { mappings: '' } };
 				} catch (error) {
 					return rethrow(this, error, id, code);
@@ -154,7 +166,7 @@ export function svelteMarkdown<T>(options: MarkdownOptions<T>): Plugin {
 		},
 		hotUpdate({ file, modules, timestamp }) {
 			// A predicate that throws is reported when the page is next compiled; the update is left alone here.
-			if (!included(file)) return;
+			if (!gate(file).included) return;
 			const graph = this.environment.moduleGraph;
 			const metadata = graph.getModuleById(metadataId(file));
 			if (metadata === undefined) return;

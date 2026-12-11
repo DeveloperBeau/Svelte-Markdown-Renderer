@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { request } from 'node:http';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { createServer } from 'vite';
+import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { svelteMarkdown } from '../dist/index.js';
 import { TMP_ROOT } from './helpers/renderGenerated.js';
@@ -21,6 +22,90 @@ afterEach(async () => {
 
 /** The URL Vite serves a metadata module id at: `\0` becomes `__x00__` under `/@id/`. */
 const forged = (file: string) => `/@id/__x00__svelte-markdown-renderer:metadata:${file}.smr-metadata.js`;
+
+/**
+ * GETs `path` exactly as written: node:http sends it unchanged, so "//", "." and ".." segments reach the server,
+ * where fetch would normalise them away.
+ */
+function raw(port: number, path: string): Promise<{ status: number; text: string }> {
+	return new Promise((done, fail) => {
+		const req = request({ host: 'localhost', port, path, method: 'GET' }, (response) => {
+			let text = '';
+			response.setEncoding('utf8');
+			response.on('data', (chunk: string) => (text += chunk));
+			response.on('end', () => done({ status: response.statusCode ?? 0, text }));
+		});
+		req.on('error', fail);
+		req.end();
+	});
+}
+
+/** A project with an included post, an excluded draft and a secret post outside the root. */
+async function project(): Promise<{ dir: string; root: string }> {
+	await mkdir(TMP_ROOT, { recursive: true });
+	const dir = await realpath(await mkdtemp(join(TMP_ROOT, 'forged-')));
+	dirs.push(dir);
+	const root = join(dir, 'app');
+	await mkdir(join(root, 'src', 'drafts'), { recursive: true });
+	await mkdir(join(dir, 'secret'));
+	await writeFile(join(root, 'src', 'post.md'), '---\ntitle: Public post\n---\nBody.\n');
+	await writeFile(join(root, 'src', 'drafts', 'draft.md'), '---\ntitle: EXCLUDED-SECRET\n---\n');
+	await writeFile(join(root, 'src', 'cfg.txt'), '---\npassword: TXT-SECRET\n---\n');
+	await writeFile(join(dir, 'secret', 'draft.md'), '---\ntitle: OUTSIDE-SECRET\napi_key: KEY-123\n---\n');
+	return { dir, root };
+}
+
+/** Runs `body` against a dev server for `root` on a free port, closing the server afterwards. */
+async function withServer(root: string, body: (port: number) => Promise<void>): Promise<void> {
+	const server: ViteDevServer = await createServer({
+		root,
+		configFile: false,
+		logLevel: 'silent',
+		server: { port: 0, strictPort: false, ws: false },
+		plugins: [svelteMarkdown({ include: 'src/**/*.md', exclude: 'src/drafts/**' })]
+	});
+	try {
+		await server.listen();
+		await body((server.httpServer?.address() as AddressInfo).port);
+	} finally {
+		await server.close();
+	}
+}
+
+/** Asserts a response is the fixed refusal and holds no secret, read error, path or code frame. */
+function refused(response: { status: number; text: string }, path: string, what: string): void {
+	expect(response.status, what).toBe(500);
+	expect(response.text, what).toContain(FIXED);
+	for (const leak of ['SECRET', 'KEY-123', 'title:', 'ENOENT', 'no such file', 'password', ' | ', path]) {
+		expect(response.text, `${what} leaks ${leak}`).not.toContain(leak);
+	}
+}
+
+describe('dev server: requests built to get around the gate', () => {
+	it('refuses doubled slashes, /@fs/ paths, excluded drafts and missing included files alike', { timeout: 30000 }, async () => {
+		const { dir, root } = await project();
+		await withServer(root, async (port) => {
+			const doubled = `${root}/src//drafts/draft.md`;
+			refused(await raw(port, forged(doubled)), doubled, '/@id/ with src//drafts');
+			const dotted = `${root}/src/x/../drafts/draft.md`;
+			refused(await raw(port, forged(dotted)), dotted, '/@id/ with ..');
+			refused(await raw(port, '/src/drafts/draft.md?metadata&import'), 'draft.md', 'excluded draft by URL');
+			refused(await raw(port, '/src//drafts/draft.md?metadata&import'), 'draft.md', 'excluded draft by URL with //');
+			const gone = join(root, 'src', 'gone.md');
+			refused(await raw(port, forged(gone)), gone, 'missing included file');
+			const outside = join(dir, 'secret', 'draft.md');
+			const missing = join(dir, 'secret', 'missing.md');
+			const existing = await raw(port, `/@fs${outside}?metadata&import`);
+			const absent = await raw(port, `/@fs${missing}?metadata&import`);
+			refused(existing, outside, '/@fs/ outside the root');
+			refused(absent, missing, '/@fs/ missing outside the root');
+			expect(existing.text.split(outside).join('<path>')).toBe(absent.text.split(missing).join('<path>'));
+			const ok = await raw(port, '/src/post.md?metadata&import');
+			expect(ok.status).toBe(200);
+			expect(ok.text).toContain('Public post');
+		});
+	});
+});
 
 describe('dev server: forged metadata ids', () => {
 	it('answers every forged /@id/ request with one fixed error and never the file', { timeout: 30000 }, async () => {

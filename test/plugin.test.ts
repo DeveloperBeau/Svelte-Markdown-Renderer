@@ -14,6 +14,12 @@ import { metadataId, rethrow, svelteMarkdown, toRollupError } from '../src/infra
 const ROOT = '/proj';
 const PREFIX = '\0svelte-markdown-renderer:metadata:';
 
+const FORGED = {
+	message: '<metadata>:1:1: Expected the metadata id of a file matched by include: ?metadata is only for included files.',
+	id: '<metadata>',
+	loc: { file: '<metadata>', line: 1, column: 0 }
+};
+
 type Handler = (this: unknown, ...args: unknown[]) => unknown;
 type Hook = { filter?: unknown; handler: Handler };
 
@@ -116,7 +122,7 @@ describe('svelteMarkdown: include', () => {
 		expect(seen).toEqual([`${ROOT}/posts/a.md`, `${ROOT}/other/a.md`]);
 	});
 
-	it('turns a throwing predicate into a MarkdownError naming the id', () => {
+	it('turns a throwing predicate into a MarkdownError that names no path', () => {
 		const made = plugin({
 			include: () => {
 				throw new TypeError('bad predicate');
@@ -124,9 +130,9 @@ describe('svelteMarkdown: include', () => {
 		});
 		expect(() => transform(made, 'a', `${ROOT}/a.md`)).toThrow(
 			expect.objectContaining({
-				id: `${ROOT}/a.md`,
-				loc: { file: `${ROOT}/a.md`, line: 1, column: 0 },
-				message: `${ROOT}/a.md:1:1: Expected the include predicate to decide on this file, but it threw: bad predicate`
+				id: '<markdown>',
+				loc: { file: '<markdown>', line: 1, column: 0 },
+				message: '<markdown>:1:1: Expected the include predicate to decide on this file, but it threw: bad predicate'
 			})
 		);
 	});
@@ -153,15 +159,25 @@ describe('svelteMarkdown: transform', () => {
 		expect(result.code.startsWith('<svelte:options runes={true} />\n')).toBe(true);
 	});
 
-	it('throws "not in include" for a query-less .md outside include', () => {
+	const NOT_INCLUDED = {
+		message:
+			'<markdown>:1:1: Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.',
+		id: '<markdown>',
+		loc: { file: '<markdown>', line: 1, column: 0 }
+	};
+
+	it('throws "not in include", with no path or frame, for a query-less .md outside include', () => {
 		const error = rejection(() => transform(plugin({ include: 'src/**/*.md' }), '# raw', `${ROOT}/README.md`));
-		return expect(error).resolves.toEqual({
-			message: `${ROOT}/README.md:1:1: Expected a .md file matched by include, but this one is not in include; add it to include, or import it with a query such as ?raw.`,
-			id: `${ROOT}/README.md`,
-			loc: { file: `${ROOT}/README.md`, line: 1, column: 0 },
-			frame: '1 | # raw\n  | ^'
-		});
+		return expect(error).resolves.toEqual(NOT_INCLUDED);
 	});
+
+	it.each([`${ROOT}/src//drafts/x.md`, `${ROOT}/src/./x.md`, `${ROOT}/src/drafts/../x.md`, 'src/x.md', `${ROOT}/src/x#.md`])(
+		'refuses the id %j, which is not absolute and normalised, even when include would match it',
+		async (id) => {
+			const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
+			expect(await rejection(() => transform(made, 'a', id))).toEqual(NOT_INCLUDED);
+		}
+	);
 
 	it('maps a compile error to a 0-based column, a frame and a message starting with file:line:column', async () => {
 		const id = `${ROOT}/src/post.md`;
@@ -202,14 +218,18 @@ describe('svelteMarkdown: the metadata module', () => {
 		expect(resolve_).toHaveBeenCalledWith('$lib/p.md', `${ROOT}/i.ts`, { skipSelf: true });
 	});
 
-	it('throws for a ?metadata request outside include', async () => {
+	it('throws the fixed error, naming no path, for a ?metadata request outside include', async () => {
 		const made = plugin({ include: 'src/posts/**/*.md' });
-		expect(await rejection(() => resolveId(made, './a/post.md?metadata'))).toEqual({
-			message: `${ROOT}/src/a/post.md:1:1: Expected a file matched by include: ?metadata is only for included files.`,
-			id: `${ROOT}/src/a/post.md`,
-			loc: { file: `${ROOT}/src/a/post.md`, line: 1, column: 0 }
-		});
+		expect(await rejection(() => resolveId(made, './a/post.md?metadata'))).toEqual(FORGED);
 	});
+
+	it.each([`${ROOT}/src//drafts/d.md`, `${ROOT}/src/drafts/../drafts/d.md`, `${ROOT}/src/./drafts/d.md`, 'src/posts/a.md'])(
+		'throws the fixed error when Vite resolves a ?metadata request to %j',
+		async (id) => {
+			const made = plugin({ include: 'src/**/*.md', exclude: 'src/drafts/**' });
+			expect(await rejection(() => resolveId(made, './x.md?metadata', `${ROOT}/i.ts`, context({ resolve: async () => ({ id }) })))).toEqual(FORGED);
+		}
+	);
 
 	it.each(['./a/post.md', './a/post.md?raw', './a/post.md?metadata&x', './a/post.md?metadata#h', './a/post.ts?metadata', './a?metadata', './a.md?raw/post.md?metadata'])(
 		'leaves %j to other resolvers',
@@ -218,9 +238,9 @@ describe('svelteMarkdown: the metadata module', () => {
 		}
 	);
 
-	it('returns null when Vite can not resolve the file', async () => {
+	it('throws the fixed error when Vite can not resolve the file, as for one that exists', async () => {
 		const made = plugin({ include: '**/*.md' });
-		expect(await resolveId(made, './gone.md?metadata', `${ROOT}/i.ts`, context({ resolve: async () => null }))).toBeNull();
+		expect(await rejection(() => resolveId(made, './gone.md?metadata', `${ROOT}/i.ts`, context({ resolve: async () => null })))).toEqual(FORGED);
 	});
 
 	it('loads only the metadata export and watches the file', async () => {
@@ -244,11 +264,6 @@ describe('svelteMarkdown: the metadata module', () => {
 		});
 	});
 
-	const FORGED = {
-		message: '<metadata>:1:1: Expected the metadata id of a file matched by include: ?metadata is only for included files.',
-		id: '<metadata>',
-		loc: { file: '<metadata>', line: 1, column: 0 }
-	};
 
 	it('refuses a forged id for any file that is not an included .md file, without reading or watching it', async () => {
 		await writeFile(join(dir, 'secret.md'), '---\ntitle: Secret\n---\n');
@@ -264,7 +279,12 @@ describe('svelteMarkdown: the metadata module', () => {
 			`${join(dir, 'src', 'a', 'post.md')}?raw.md`,
 			`${join(dir, 'src', 'a', 'post.md')}#x.md`,
 			`${join(dir, 'src', 'a', 'post')}\0.md`,
-			`\0${join(dir, 'src', 'a', 'post.md')}`
+			`\0${join(dir, 'src', 'a', 'post.md')}`,
+			`${dir}/src//drafts/d.md`,
+			`${dir}/src/a/../drafts/d.md`,
+			`${dir}/src/./drafts/d.md`,
+			`${dir}/src/a/post.MD`,
+			'src/a/post.md'
 		]) {
 			const ctx = context();
 			expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(file))), file).toEqual(FORGED);
@@ -281,11 +301,11 @@ describe('svelteMarkdown: the metadata module', () => {
 		expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(`${ROOT}/src/a.md`)))).toEqual(FORGED);
 	});
 
-	it('reads an included file only after the checks, so a missing one fails reading', async () => {
+	it('gives the fixed error, not ENOENT or the path, when an included file can not be read', async () => {
 		const made = plugin({ include: 'src/**/*.md' }, dir);
-		expect(await rejection(() => hook(made, 'load').handler.call(context(), metadataId(join(dir, 'src', 'gone.md'))))).toMatchObject({
-			code: 'ENOENT'
-		});
+		const ctx = context();
+		expect(await rejection(() => hook(made, 'load').handler.call(ctx, metadataId(join(dir, 'src', 'gone.md'))))).toEqual(FORGED);
+		expect(ctx.addWatchFile).not.toHaveBeenCalled();
 	});
 
 	it('loads nothing for other ids', async () => {
