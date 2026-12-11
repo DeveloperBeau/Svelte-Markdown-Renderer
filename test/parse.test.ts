@@ -987,6 +987,17 @@ describe('parseMarkdown: standard Markdown shapes that would read differently', 
 		expect(blocks('- -_')).toEqual([{ kind: 'list', ordered: false, items: [[t('-_')]], line: 1, column: 1 }]);
 	});
 
+	it('reports a thematic break after a list and a blank line as a rule, not a split list', () => {
+		// Found by fuzz seed 1576477447: the break was read as a resumed list item.
+		const rule = 'Expected exactly "---" for a horizontal rule.';
+		expect(fails('- a\n- b\n\n\n- - -')).toEqual([5, 1, rule]);
+		expect(fails('- a\n\n- ---')).toEqual([3, 1, rule]);
+		// Control: a star break never matches the list marker pattern, so it never reached the changed check.
+		expect(fails('1. a\n\n* * *')).toEqual([3, 1, rule]);
+		// A dash break after an ordered list: a different marker kind, so it never read as resuming the list.
+		expect(fails('1. a\n\n- - -')).toEqual([3, 1, rule]);
+	});
+
 	it('rejects an indented line after a blank line in a list', () => {
 		const message = 'Expected no blank line inside a list: it would split the list in two.';
 		expect(fails('- a\n\n  b')).toEqual([2, 1, message]);
