@@ -32,6 +32,12 @@ export const GROUP_ELEMENTS: ReadonlySet<string> = new Set([
 /** The deepest nesting of nodes a rule output may hold, far below where copying or checking it would overflow. */
 export const MAX_LAYOUT_DEPTH = 256;
 
+/**
+ * The most node visits one rule output may take to check, so a node shared by reference many times over can not
+ * make checking and rebuilding grow without bound. A shared node counts once per use.
+ */
+export const MAX_LAYOUT_NODES = 100000;
+
 type Paragraph = Block & { kind: 'paragraph' };
 
 const LANG = /^[\w+#.-]+$/;
@@ -75,17 +81,19 @@ export function wrapSections(options: { level: number; element?: string; breakOn
 	};
 }
 
-/** The rule being checked, and the nodes on the path from the top of its output to the node being checked. */
-type Check = { file: string; rule: number; limits: LayoutLimits; path: Set<object> };
+/** The rule being checked, the nodes on the path from the top of its output to the node being checked, and the visits so far. */
+type Check = { file: string; rule: number; limits: LayoutLimits; path: Set<object>; visits: number };
 type Fields = Record<string, unknown>;
 
 function fail(c: Check, pos: Pos, message: string): never {
 	throw new MarkdownError(c.file, pos.line, pos.column, `layout rule ${c.rule}: ${message}`);
 }
 
-/** Runs `check` on `value` as a node object, failing on a cycle or past `MAX_LAYOUT_DEPTH`. */
+/** Runs `check` on `value` as a node object, failing past `MAX_LAYOUT_NODES` visits, on a cycle or past `MAX_LAYOUT_DEPTH`. */
 function enter<T>(c: Check, value: unknown, parent: Pos, check: (node: Fields) => T): T {
 	if (typeof value !== 'object' || value === null) fail(c, parent, 'Expected a node object.');
+	c.visits++;
+	if (c.visits > MAX_LAYOUT_NODES) fail(c, START, `Expected at most ${MAX_LAYOUT_NODES} nodes.`);
 	if (c.path.has(value)) fail(c, parent, 'Expected a tree, but a node contains itself.');
 	if (c.path.size >= MAX_LAYOUT_DEPTH) fail(c, parent, `Expected nodes nested at most ${MAX_LAYOUT_DEPTH} deep.`);
 	c.path.add(value);
@@ -253,12 +261,21 @@ function layoutNode(c: Check, value: unknown, parent: Pos): LayoutNode {
 	if (kind === 'lead') {
 		return enter(c, value, parent, (node): LayoutNode => {
 			const pos = located(c, node, parent);
-			const inner = enter(c, node.block, pos, (fields) => fields);
+			const inner = block(c, node.block, pos);
 			if (inner.kind !== 'paragraph') fail(c, pos, 'Expected a lead to hold a paragraph.');
-			return { kind: 'lead', block: block(c, inner, pos) as Paragraph, ...pos };
+			return { kind: 'lead', block: inner, ...pos };
 		});
 	}
 	return block(c, value, parent);
+}
+
+/** A thrown value as text, or a fixed text when showing it throws too. */
+function shown(error: unknown): string {
+	try {
+		return error instanceof Error ? error.message : String(error);
+	} catch {
+		return 'a value that could not be shown';
+	}
 }
 
 /** Calls `rule`, turning anything it throws other than a `MarkdownError` into one naming the file and the rule. */
@@ -267,7 +284,7 @@ function call(c: Check, rule: LayoutRule, nodes: readonly LayoutNode[]): unknown
 		return rule(nodes);
 	} catch (error) {
 		if (error instanceof MarkdownError) throw error;
-		const message = error instanceof Error ? error.message : String(error);
+		const message = shown(error);
 		return fail(c, START, `Expected the rule to return nodes, but it threw: ${message}`);
 	}
 }
@@ -290,7 +307,7 @@ export function applyLayout(
 ): LayoutNode[] {
 	let current = nodes;
 	rules.forEach((rule, index) => {
-		const c: Check = { file, rule: index, limits, path: new Set() };
+		const c: Check = { file, rule: index, limits, path: new Set(), visits: 0 };
 		const output = call(c, rule, current);
 		let copy: unknown;
 		try {

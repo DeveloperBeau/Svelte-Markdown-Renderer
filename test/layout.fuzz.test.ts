@@ -73,6 +73,13 @@ function flipping(at: Pos, node: LayoutNode): unknown {
 	};
 }
 
+/** The replaced node inside a chain of 20 groups that each hold the next one twice: over a million visits. */
+function doubling(at: Pos, node: LayoutNode): unknown {
+	let current: unknown = node;
+	for (let k = 0; k < 20; k++) current = { kind: 'group', element: 'div', children: [current, current], ...at };
+	return current;
+}
+
 /** A group holding the replaced node and then itself. */
 function cyclic(at: Pos, node: LayoutNode): unknown {
 	const group = { kind: 'group', element: 'section', children: [node] as unknown[], ...at };
@@ -108,6 +115,7 @@ const CORRUPTIONS: readonly Corruption[] = [
 	{ name: 'node holding a function', node: (_, n) => ({ ...n, handler: () => 1 }), at: 'start' },
 	{ name: 'getter that flips', node: flipping, at: 'node' },
 	{ name: 'node containing itself', node: cyclic, at: 'node' },
+	{ name: 'node shared past the node budget', node: doubling, at: 'start' },
 	{ name: 'non-array return', whole: (nodes) => ({ nodes }) }
 ];
 

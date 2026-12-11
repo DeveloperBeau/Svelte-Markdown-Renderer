@@ -6,7 +6,15 @@ import { describe, expect, it } from 'vitest';
 import type { LayoutNode, LayoutRule } from '../src/entities/layout.js';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import type { Block, Inline, PropValue, ScriptImport } from '../src/entities/tree.js';
-import { applyLayout, GROUP_ELEMENTS, leadParagraph, MAX_LAYOUT_DEPTH, wrapSections, type LayoutLimits } from '../src/domain/layout.js';
+import {
+	applyLayout,
+	GROUP_ELEMENTS,
+	leadParagraph,
+	MAX_LAYOUT_DEPTH,
+	MAX_LAYOUT_NODES,
+	wrapSections,
+	type LayoutLimits
+} from '../src/domain/layout.js';
 import { parseMarkdown } from '../src/domain/parse.js';
 
 const ALLOWED =
@@ -595,6 +603,13 @@ describe('applyLayout: cycles and depth', () => {
 		expect(out[0]).not.toBe((out[1] as { children: LayoutNode[] }).children[0]);
 	});
 
+	it('counts a shared node once per use against the node budget', () => {
+		const shared = { kind: 'paragraph', children: [], line: 1, column: 1 };
+		expect(MAX_LAYOUT_NODES).toBe(100000);
+		expect(applyLayout([], [() => Array(100000).fill(shared)], 'post.md', LIMITS)).toHaveLength(100000);
+		expect(fails(Array(100001).fill(shared))).toEqual([1, 1, 'layout rule 0: Expected at most 100000 nodes.']);
+	});
+
 	/** `depth` nodes nested in one another: groups around a paragraph. */
 	function nested(depth: number): LayoutNode {
 		let node: LayoutNode = { kind: 'paragraph', children: [], line: 1, column: 1 };
@@ -698,5 +713,68 @@ describe('applyLayout: rebuilds nodes from known fields', () => {
 		const input = dirty(clean);
 		expect(JSON.stringify(input)).toContain('"extra":"x"');
 		expect(applyLayout([], [() => input as LayoutNode[]], 'post.md', LIMITS)).toEqual(clean);
+	});
+});
+
+describe('applyLayout: node budget', () => {
+	const paragraphs = (count: number) => Array.from({ length: count }, () => ({ kind: 'paragraph', children: [], line: 1, column: 1 }));
+
+	it('accepts exactly the budget of distinct nodes and rejects one more', () => {
+		expect(applyLayout([], [() => paragraphs(100000) as LayoutNode[]], 'post.md', LIMITS)).toHaveLength(100000);
+		expect(fails(paragraphs(100001), 1)).toEqual([1, 1, 'layout rule 1: Expected at most 100000 nodes.']);
+	});
+
+	it('counts inline content, prop values and a lead paragraph once each', () => {
+		const lead = { kind: 'lead', block: { ...para(), children: [t('a'), t('b')] }, line: 1, column: 1 };
+		const props = new Map([['x', { kind: 'boolean', value: true, line: 1, column: 1 }]]);
+		const note = { kind: 'component', name: 'Note', props, children: [t('c')], line: 1, column: 1 };
+		const rest = (count: number) => paragraphs(count);
+		expect(applyLayout([], [() => [lead, note, ...rest(100000 - 7)] as LayoutNode[]], 'post.md', LIMITS)).toHaveLength(100000 - 5);
+		expect(fails([lead, note, ...rest(100000 - 6)])[2]).toBe('layout rule 0: Expected at most 100000 nodes.');
+	});
+
+	/** A chain of `depth` groups, each holding the next one twice, around a paragraph: `depth + 1` objects. */
+	function doubling(depth: number): unknown {
+		let node: unknown = { kind: 'paragraph', children: [], line: 1, column: 1 };
+		for (let k = 0; k < depth; k++) node = { kind: 'group', element: 'div', children: [node, node], line: 1, column: 1 };
+		return node;
+	}
+
+	it.each([24, 40])('rejects a [x, x] chain %i deep quickly', (depth) => {
+		const start = performance.now();
+		expect(fails([doubling(depth)])).toEqual([1, 1, 'layout rule 0: Expected at most 100000 nodes.']);
+		expect(performance.now() - start).toBeLessThan(1000);
+	});
+
+	it('keeps accepting small reuse', () => {
+		expect(applyLayout([], [() => [doubling(10)] as LayoutNode[]], 'post.md', LIMITS)).toHaveLength(1);
+	});
+});
+
+describe('applyLayout: a thrown value that can not be shown', () => {
+	const run = (thrown: unknown) => () =>
+		applyLayout(
+			[],
+			[
+				() => {
+					throw thrown;
+				}
+			],
+			'post.md',
+			LIMITS
+		);
+
+	it('uses a fixed text for an object without a prototype', () => {
+		expect(run(Object.create(null))).toThrow('layout rule 0: Expected the rule to return nodes, but it threw: a value that could not be shown');
+	});
+
+	it('uses a fixed text when toString throws', () => {
+		const value = {
+			toString() {
+				throw new Error('no');
+			}
+		};
+		expect(run(value)).toThrow('layout rule 0: Expected the rule to return nodes, but it threw: a value that could not be shown');
+		expect(run(value)).toThrow(MarkdownError);
 	});
 });
