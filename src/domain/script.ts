@@ -113,15 +113,18 @@ function allowedSpecifier(from: string): boolean {
 	const scoped = from.startsWith('@');
 	const name = (scoped ? (parts[0] as string).slice(1) : parts[0]) as string;
 	if (!SEGMENT.test(name) || BUILTINS.has(name)) return false;
-	return !scoped || (parts.length > 1 && SEGMENT.test(parts[1] as string));
+	if (scoped && !(parts.length > 1 && SEGMENT.test(parts[1] as string))) return false;
+	return parts.slice(scoped ? 2 : 1).every((segment) => segment !== '.' && segment !== '..');
 }
 
-function findDynamicImport(value: unknown): Node | null {
-	if (typeof value !== 'object' || value === null) return null;
-	if ((value as Node).type === 'ImportExpression') return value as Node;
-	for (const child of Object.values(value)) {
-		const found = findDynamicImport(child);
-		if (found !== null) return found;
+/** Walks the AST with an explicit stack, so a deeply nested program can not overflow the call stack. */
+function findDynamicImport(root: unknown): Node | null {
+	const stack = [root];
+	while (stack.length > 0) {
+		const value = stack.pop();
+		if (typeof value !== 'object' || value === null) continue;
+		if ((value as Node).type === 'ImportExpression') return value as Node;
+		for (const child of Object.values(value)) stack.push(child);
 	}
 	return null;
 }
@@ -129,10 +132,16 @@ function findDynamicImport(value: unknown): Node | null {
 /**
  * Checks a post's `<script>` element and returns the names its imports bind. `element` is the whole element,
  * from `<script` to `</script>`, starting at column 1 of `line`. Only import declarations of relative, alias
- * or package specifiers are allowed; type-only bindings are checked but not returned.
+ * or package specifiers are allowed; type-only bindings are checked but not returned. Pass `parts` when the
+ * caller already read the open tag with `scriptParts`.
  */
-export function parseScript(element: string, file: string, line: number): ScriptImport[] {
-	const { lang, content, contentOffset } = scriptParts(element, file, line);
+export function parseScript(
+	element: string,
+	file: string,
+	line: number,
+	parts: ScriptParts = scriptParts(element, file, line)
+): ScriptImport[] {
+	const { lang, content, contentOffset } = parts;
 	const open = lang === 'ts' ? '<script lang="ts">' : '<script>';
 	const shift = contentOffset - open.length;
 	const fail = (offset: number, message: string): never => failAt(element, offset + shift, file, line, message);
@@ -142,7 +151,7 @@ export function parseScript(element: string, file: string, line: number): Script
 			.content;
 	} catch (error) {
 		const { position, message } = error as { position: [number, number]; message: string };
-		return fail(position[0], `Expected valid ${lang === 'ts' ? 'TypeScript' : 'JavaScript'}: ${message.split('\n')[0]}`);
+		return failAt(element, position[0] + shift, file, line, `Expected valid ${lang === 'ts' ? 'TypeScript' : 'JavaScript'}: ${message.split('\n')[0]}`);
 	}
 	const dynamic = findDynamicImport(program);
 	if (dynamic !== null) fail(dynamic.start, 'Expected no dynamic import().');

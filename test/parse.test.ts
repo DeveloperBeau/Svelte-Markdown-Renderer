@@ -113,8 +113,8 @@ describe('parseMarkdown: blocks', () => {
 	});
 
 	it('parses an ordered list', () => {
-		expect(blocks('1. one\n2. two\n10. ten')).toEqual([
-			{ kind: 'list', ordered: true, items: [[t('one')], [t('two')], [t('ten')]], line: 1, column: 1 }
+		expect(blocks('1. one\n2. two\n3. three')).toEqual([
+			{ kind: 'list', ordered: true, items: [[t('one')], [t('two')], [t('three')]], line: 1, column: 1 }
 		]);
 	});
 
@@ -125,10 +125,10 @@ describe('parseMarkdown: blocks', () => {
 	});
 
 	it('ends a list at a blank line or a different marker', () => {
-		expect(blocks('- a\n\n- b\n1. c\n\npara')).toEqual([
+		expect(blocks('- a\n\n1. b\n- c\n\npara')).toEqual([
 			{ kind: 'list', ordered: false, items: [[t('a')]], line: 1, column: 1 },
-			{ kind: 'list', ordered: false, items: [[t('b')]], line: 3, column: 1 },
-			{ kind: 'list', ordered: true, items: [[t('c')]], line: 4, column: 1 },
+			{ kind: 'list', ordered: true, items: [[t('b')]], line: 3, column: 1 },
+			{ kind: 'list', ordered: false, items: [[t('c')]], line: 4, column: 1 },
 			p(6, 1, t('para'))
 		]);
 		expect(blocks('1. a\n- b')).toEqual([
@@ -155,7 +155,8 @@ describe('parseMarkdown: blocks', () => {
 
 	it('rejects a nested list', () => {
 		expect(fails('- a\n  - b')).toEqual([2, 3, 'Expected a flat list: nested lists are not supported.']);
-		expect(at('1. a\n\t2. b')).toEqual([2, 2]);
+		expect(fails('1. a\n\t2. b')).toEqual([2, 1, 'Expected a list marker at the start of the line: a tab is not indentation.']);
+		expect(at('- a\n \t- b')).toEqual([2, 1]);
 		expect(at('- a\n   1. b')).toEqual([2, 4]);
 	});
 
@@ -172,11 +173,16 @@ describe('parseMarkdown: blocks', () => {
 		expect(at('> a\n> b **c')).toEqual([2, 5]);
 	});
 
-	it('ends a quote at a line without the marker', () => {
-		expect(blocks('> a\nb')).toEqual([
+	it('ends a quote at a blank line', () => {
+		expect(blocks('> a\n\nb')).toEqual([
 			{ kind: 'quote', children: [p(1, 3, t('a'))], line: 1, column: 1 },
-			p(2, 1, t('b'))
+			p(3, 1, t('b'))
 		]);
+	});
+
+	it('rejects a lazy quote continuation', () => {
+		expect(fails('> quoted\ncontinued')).toEqual([2, 1, 'Expected ">" at the start of this line, or a blank line to end the quote.']);
+		expect(at('> a\n## h')).toEqual([2, 1]);
 	});
 
 	it('rejects anything but paragraphs inside a quote', () => {
@@ -196,7 +202,7 @@ describe('parseMarkdown: blocks', () => {
 	});
 
 	it('keeps the fence language word', () => {
-		expect(blocks('```ts\nlet a;\n```\n\n```c++  \nx\n```')).toEqual([
+		expect(blocks('```ts\nlet a;\n```\n\n```c++ \t\nx\n```')).toEqual([
 			{ kind: 'codeBlock', lang: 'ts', value: 'let a;', line: 1, column: 1 },
 			{ kind: 'codeBlock', lang: 'c++', value: 'x', line: 5, column: 1 }
 		]);
@@ -235,8 +241,17 @@ describe('parseMarkdown: blocks', () => {
 		]);
 	});
 
-	it('treats other dash runs as text', () => {
-		expect(blocks('----\n\n--')).toEqual([p(1, 1, t('----')), p(3, 1, t('--'))]);
+	it('treats a short dash run as text', () => {
+		expect(blocks('--\n\n-- a')).toEqual([p(1, 1, t('--')), p(3, 1, t('-- a'))]);
+	});
+
+	it('rejects rules other than exactly ---', () => {
+		const message = 'Expected exactly "---" for a horizontal rule.';
+		expect(fails('----')).toEqual([1, 1, message]);
+		expect(fails('a\n\n***')).toEqual([3, 1, message]);
+		expect(fails('___ ')).toEqual([1, 1, message]);
+		expect(at('a\n*****')).toEqual([2, 1]);
+		expect(at('-----\t')).toEqual([1, 1]);
 	});
 
 	it('rejects a setext heading', () => {
@@ -332,7 +347,7 @@ describe('parseMarkdown: whitespace', () => {
 			p(3, 1, t('\t- not a list')),
 			p(5, 1, t('\t## h'))
 		]);
-		expect(blocks('    four spaces')).toEqual([p(1, 1, t('    four spaces'))]);
+		expect(blocks('   three spaces')).toEqual([p(1, 1, t('   three spaces'))]);
 	});
 
 	it('keeps tabs inside code', () => {
@@ -439,7 +454,7 @@ describe('parseMarkdown: inline', () => {
 	});
 
 	it('rejects an unclosed URL', () => {
-		expect(fails('[a](b')).toEqual([1, 4, 'Expected a closing ")" for this URL.']);
+		expect(fails('[a](b')).toEqual([1, 4, 'Expected a closing ")" for this "(".']);
 		expect(at('![a](b')).toEqual([1, 5]);
 		expect(at('[a](b\nc)')).toEqual([1, 6]);
 		expect(fails('[a](b\t')).toEqual([1, 6, 'Expected no whitespace inside a URL.']);
@@ -843,6 +858,120 @@ describe('parseMarkdown: edge cases', () => {
 	});
 });
 
+describe('parseMarkdown: what the author wrote is kept or rejected', () => {
+	it('keeps balanced parentheses in a URL', () => {
+		expect(blocks('[x](https://en.wikipedia.org/wiki/A_(b)) and ![i](f(a(b)).png)')).toEqual([
+			p(
+				1,
+				1,
+				link('https://en.wikipedia.org/wiki/A_(b)', 1, 1, t('x')),
+				t(' and '),
+				img('f(a(b)).png', 'i', 1, 46)
+			)
+		]);
+		expect(blocks('([a](b))')).toEqual([p(1, 1, t('('), link('b', 1, 2, t('a')), t(')'))]);
+	});
+
+	it('rejects an unbalanced "(" in a URL at its position', () => {
+		expect(fails('[a](javascript:alert(1')).toEqual([1, 21, 'Expected a closing ")" for this "(".']);
+		expect(at('[a](javascript:alert(1)')).toEqual([1, 4]);
+		expect(at('![a](b(c(d)')).toEqual([1, 7]);
+	});
+
+	it('rejects a table without a leading pipe', () => {
+		const message = 'Expected no tables: they are not supported.';
+		expect(fails('a | b\n--- | ---\n1 | 2')).toEqual([2, 1, message]);
+		expect(fails(':-|-:')).toEqual([1, 1, message]);
+		expect(at('- a\n|-')).toEqual([2, 1]);
+	});
+
+	it('keeps lines that are not delimiter rows', () => {
+		expect(blocks('a | b\n- | x')).toEqual([p(1, 1, t('a | b')), { kind: 'list', ordered: false, items: [[t('| x')]], line: 2, column: 1 }]);
+		expect(blocks('x\n:|:')).toEqual([p(1, 1, t('x\n:|:'))]);
+		expect(blocks('x\n-:-')).toEqual([p(1, 1, t('x\n-:-'))]);
+	});
+
+	it('requires ordered lists to count from 1', () => {
+		expect(fails('3. three\n4. four')).toEqual([1, 1, 'Expected list item number 1, but found 3.']);
+		expect(fails('1. a\n2. b\n4. d')).toEqual([3, 1, 'Expected list item number 3, but found 4.']);
+		expect(at('1. a\n\n- b\n\n2. c')).toEqual([5, 1]);
+	});
+
+	it('rejects a blank line inside a list', () => {
+		const message = 'Expected no blank line inside a list: it would split the list in two.';
+		expect(fails('- a\n\n- b')).toEqual([2, 1, message]);
+		expect(fails('1. a\n \n\n2. b')).toEqual([2, 1, message]);
+		expect(blocks('- a\n\npara')).toHaveLength(2);
+		expect(blocks('- a\n\n')).toHaveLength(1);
+	});
+
+	it('rejects closing hashes on a heading', () => {
+		const message = 'Expected no closing "#" sequence on a heading.';
+		expect(fails('## Title ##')).toEqual([1, 10, message]);
+		expect(fails('## Title\t# \t')).toEqual([1, 10, message]);
+		expect(fails('## #')).toEqual([1, 4, message]);
+		expect(blocks('## C# and F#x')).toEqual([{ kind: 'heading', level: 2, children: [t('C# and F#x')], line: 1, column: 1 }]);
+	});
+
+	it('rejects other list markers', () => {
+		expect(fails('+ item')).toEqual([1, 1, 'Expected "- " or "1. " to start a list item.']);
+		expect(at('a\n* item')).toEqual([2, 1]);
+		expect(blocks('+a')).toEqual([p(1, 1, t('+a'))]);
+	});
+
+	it('rejects indented code at a block start', () => {
+		expect(fails('    code')).toEqual([1, 1, 'Expected no indented code: use a ``` fence.']);
+		expect(at('a\n\n     b')).toEqual([3, 1]);
+		expect(at('>     q')).toEqual([1, 3]);
+		expect(blocks('a\n    b')).toEqual([p(1, 1, t('a\n    b'))]);
+		expect(blocks('\t\tb')).toEqual([p(1, 1, t('\t\tb'))]);
+	});
+
+	it('rejects block syntax inside component children', () => {
+		const message = 'Expected inline content: component children can not hold block syntax.';
+		expect(fails('<Note>\n- a\n</Note>')).toEqual([2, 1, message]);
+		expect(at('<Note>\ntext\n## h\n</Note>')).toEqual([3, 1]);
+		expect(at('<Note>\ntext\n===\n</Note>')).toEqual([3, 1]);
+		expect(at('<Note>\ntext\n-\n</Note>')).toEqual([3, 1]);
+		expect(blocks('<Note>- a</Note>')).toHaveLength(1);
+		expect(blocks('<Note>\n a = b\n</Note>')).toHaveLength(1);
+	});
+
+	it('rejects two trailing spaces on every kind of line', () => {
+		const message = 'Expected no trailing spaces: hard line breaks are not supported.';
+		expect(fails('---  ')).toEqual([1, 4, message]);
+		expect(fails('<Note />  ')).toEqual([1, 9, message]);
+		expect(fails('<Note>a</Note>  ')).toEqual([1, 15, message]);
+		expect(fails('<Note a="1"  \n b="2" />')).toEqual([1, 12, message]);
+		expect(fails('<style></style>  ')).toEqual([1, 16, message]);
+		expect(fails('<script></script> \t  ')).toEqual([1, 20, message]);
+		expect(fails('```ts  \nx\n```')).toEqual([1, 6, message]);
+		expect(fails('```\nx\n```  ')).toEqual([3, 4, message]);
+		expect(blocks('<Note a="1" \n b="2" />')).toHaveLength(1);
+		expect(blocks('<Note a="x  \ny" />')).toHaveLength(1);
+	});
+
+	it('validates the heading range', () => {
+		for (const [min, max] of [
+			[0, 3],
+			[2, 7],
+			[1.5, 3],
+			[2, 2.5],
+			[4, 3]
+		] as const) {
+			const error = failure(() => parseMarkdown('a', 'post.md', 1, { headingLevels: { min, max } }));
+			expect([error.file, error.line, error.column, error.message]).toEqual([
+				'<options>',
+				1,
+				1,
+				`Expected headingLevels min and max to be whole numbers from 1 to 6 with min <= max, but found ${min} and ${max}.`
+			]);
+		}
+		expect(doc('# one\n###### six', { min: 1, max: 6 }).blocks.map((b) => (b as { level: number }).level)).toEqual([1, 6]);
+		expect(doc('### three', { min: 3, max: 3 }).blocks).toHaveLength(1);
+	});
+});
+
 describe('parseScript', () => {
 	const run = (element: string) => parseScript(element, 'post.md', 1);
 	const scriptFails = (element: string): [number, number, string] => {
@@ -888,6 +1017,22 @@ describe('parseScript', () => {
 
 	it('reports body errors after a spread-out open tag', () => {
 		expect(scriptAt("<script\n  lang='ts'\n>\nfetch();</script>")).toEqual([6, 1]);
+	});
+
+	it('accepts dots inside subpath names', () => {
+		expect(run("<script>import x from 'pkg/a.b/..c/x...js';</script>")).toHaveLength(1);
+	});
+
+	it('survives a very deep expression without a stack overflow', () => {
+		const nest = (depth: number) => `<script>import a from 'b';\n${'['.repeat(depth)}${']'.repeat(depth)};</script>`;
+		expect(failure(() => run(nest(600))).message).toBe('Expected only import declarations in <script>.');
+		expect(failure(() => run(nest(5000))).message).toMatch(/^Expected valid JavaScript: /);
+	});
+
+	it('takes parts read by the caller', () => {
+		expect(parseScript('<script>import a from "b";</script>', 'post.md', 1, { lang: null, content: 'import c from "d";', contentOffset: 8 })).toEqual([
+			{ local: 'c', imported: 'default', from: 'd' }
+		]);
 	});
 
 	it('accepts an empty script', () => {
@@ -991,6 +1136,10 @@ describe('parseScript', () => {
 		'',
 		'a b',
 		'a#b',
+		'pkg/../../../etc/x.js',
+		'pkg/./x',
+		'@s/p/..',
+		'pkg/a/../b',
 		'pkg\\x'
 	])('rejects the specifier %s', (from) => {
 		const quoted = JSON.stringify(from);

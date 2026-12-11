@@ -25,7 +25,7 @@ export type PropValue = (
 /** A block, positioned at its first character. */
 export type Block = Pos &
 	(
-		| { kind: 'heading'; level: 2 | 3 | 4 | 5 | 6; children: Inline[] }
+		| { kind: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; children: Inline[] }
 		| { kind: 'paragraph'; children: Inline[] }
 		| { kind: 'list'; ordered: boolean; items: Inline[][] }
 		| { kind: 'quote'; children: Block[] }

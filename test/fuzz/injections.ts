@@ -72,7 +72,26 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'protocol-relative specifier', source: script("import a from '//evil.example/x.js';"), line: 1, column: 15, at: "'//" },
 	{ name: 'absolute specifier', source: script("import a from '/abs.js';"), line: 1, column: 15, at: "'/abs" },
 	{ name: 'built-in specifier', source: script("import a from 'fs';"), line: 1, column: 15, at: "'fs'" },
-	{ name: 'reserved import name', source: script("import metadata from './m.js';"), line: 1, column: 8, at: 'metadata' }
+	{ name: 'reserved import name', source: script("import metadata from './m.js';"), line: 1, column: 8, at: 'metadata' },
+	{ name: 'unbalanced ( in a URL', source: 'see [a](f(x)', line: 0, column: 8, at: '(f(x)' },
+	{ name: 'table without a leading pipe', source: 'a | b\n--- | ---', line: 1, column: 1, at: '--- | ---' },
+	{ name: 'ordered list not starting at 1', source: '3. three', line: 0, column: 1, at: '3.' },
+	{ name: 'ordered list skipping a number', source: '1. a\n3. c', line: 1, column: 1, at: '3.' },
+	{ name: 'lazy quote continuation', source: '> quoted\ncontinued', line: 1, column: 1, at: 'continued' },
+	{ name: 'rule of four dashes', source: '----', line: 0, column: 1, at: '----' },
+	{ name: 'rule of stars', source: '***', line: 0, column: 1, at: '***' },
+	{ name: 'rule of underscores', source: '___', line: 0, column: 1, at: '___' },
+	{ name: 'closing hashes', source: '## Title ##', line: 0, column: 10, at: '##' },
+	{ name: 'plus list marker', source: '+ item', line: 0, column: 1, at: '+ ' },
+	{ name: 'indented code', source: '    code', line: 0, column: 1, at: '    code' },
+	{ name: 'blank line inside a list', source: '- a\n\n- b', line: 1, column: 1, at: '' },
+	{ name: 'block syntax in component children', source: '<Note>\n- a\n</Note>', line: 1, column: 1, at: '- a' },
+	{ name: 'trailing spaces after a rule', source: '---  ', line: 0, column: 4, at: '  ' },
+	{ name: 'trailing spaces after a component', source: '<Note />  ', line: 0, column: 9, at: '  ' },
+	{ name: 'trailing spaces after a style', source: '<style>\n</style>  ', line: 1, column: 9, at: '  ' },
+	{ name: 'trailing spaces on a fence', source: '```ts  \nx\n```', line: 0, column: 6, at: '  ' },
+	{ name: 'tab before a list marker', source: '- a\n\t- b', line: 1, column: 1, at: '\t- b' },
+	{ name: 'parent segment in a package subpath', source: script("import a from 'pkg/../../x.js';"), line: 1, column: 15, at: "'pkg/" }
 ];
 
 export type Wrapped = { source: string; eol: '\n' | '\r\n'; bom: boolean };

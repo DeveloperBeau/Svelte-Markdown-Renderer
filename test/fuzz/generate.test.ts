@@ -64,10 +64,29 @@ const NAMES = [
 	'protocol-relative specifier',
 	'absolute specifier',
 	'built-in specifier',
-	'reserved import name'
+	'reserved import name',
+	'unbalanced ( in a URL',
+	'table without a leading pipe',
+	'ordered list not starting at 1',
+	'ordered list skipping a number',
+	'lazy quote continuation',
+	'rule of four dashes',
+	'rule of stars',
+	'rule of underscores',
+	'closing hashes',
+	'plus list marker',
+	'indented code',
+	'blank line inside a list',
+	'block syntax in component children',
+	'trailing spaces after a rule',
+	'trailing spaces after a component',
+	'trailing spaces after a style',
+	'trailing spaces on a fence',
+	'tab before a list marker',
+	'parent segment in a package subpath'
 ];
 
-const DOCS_PER_SEED = 40;
+const DOCS_PER_SEED = 60;
 
 function documents() {
 	return FIXED_SEEDS.flatMap((seed) => {
@@ -133,42 +152,84 @@ describe('validDocument', () => {
 		const models = [1, 2, 3].map((seed) => {
 			const next = prng(seed);
 			return [validDocument(next), validDocument(next)].map((doc) => {
-				expect(doc.model.text).toEqual(doc.model.blocks.map((block) => block.text));
-				return doc.model.blocks.map((block) => [block.kind, block.text]);
+				expect(doc.model.text).toEqual(doc.model.blocks.map(blockText));
+				return doc.model.blocks.map((block, k) => [block.kind, doc.model.text[k]]);
 			});
 		});
-		expect(models).toEqual([
+		expect(models).toEqual(
 			[
-				[['quote', 'a|b } {x} café x1 {x} {x}']],
-				[
-					['rule', ''],
-					['component', ''],
-					['component', '! tab here [a](b) x ] y']
-				]
-			],
-			[
-				[
-					['paragraph', '} Beta ` 1 < 2 a_b {x} tab here Beta *'],
-					['quote', 'logo *b* Beta a|b tab here } a_b #tag #tag &copy;']
-				],
-				[
-					['paragraph', '! <div> *a* {y} \\ ☃'],
-					['paragraph', 'a`b } * alpha a_b <div> *a* {y} \\ Beta a|b 1 < 2 !'],
-					['rule', '']
-				]
-			],
-			[
-				[['quote', '} ☃ <div> *a* {y} \\ x ] y alpha ☃ {x} {x} x alpha x ] y a_b #tag']],
 				[
 					[
-						'quote',
-						'<div> *a* {y} \\ } a_b a|b &copy; tab here <div> *a* {y} \\ ☃ logo *b* a|b {x} ] a|b ! tab here ☃ a`b 1 < 2 1 < 2 &copy; alpha {x} alpha ☃ <div> *a* {y} \\ x1 alpha x1 1 < 2 #tag * 1 < 2'
+						[
+							"quote",
+							"a|b } {x} café x1 {x} {x}"
+						]
 					],
-					['component', 'Beta *'],
-					['component', '[a](b) tab here']
+					[
+						[
+							"rule",
+							""
+						],
+						[
+							"component",
+							"a|b <div> *a* {y} \\ ! a_b ! tab here ☃"
+						],
+						[
+							"quote",
+							"! ` &copy; #tag #tag"
+						]
+					]
+				],
+				[
+					[
+						[
+							"paragraph",
+							"} Beta ` 1 < 2 a_b {x} tab here Beta *"
+						],
+						[
+							"quote",
+							"logo *b* Beta a|b tab here } a_b #tag #tag &copy;"
+						]
+					],
+					[
+						[
+							"paragraph",
+							"! <div> *a* {y} \\ ☃"
+						],
+						[
+							"paragraph",
+							"a`b } * alpha a_b <div> *a* {y} \\ Beta a|b 1 < 2 !"
+						],
+						[
+							"rule",
+							""
+						]
+					]
+				],
+				[
+					[
+						[
+							"quote",
+							"} ☃ <div> *a* {y} \\ x ] y alpha ☃ {x} {x} x alpha x ] y a_b #tag"
+						]
+					],
+					[
+						[
+							"quote",
+							"<div> *a* {y} \\ } a_b a|b &copy; tab here <div> *a* {y} \\ ☃ logo *b* a|b {x} ] a|b ! tab here ☃ a`b 1 < 2 1 < 2 &copy; alpha {x} alpha ☃ <div> *a* {y} \\ x1 alpha x1 1 < 2 #tag * 1 < 2"
+						],
+						[
+							"component",
+							"Beta * a|b x a`b Beta"
+						],
+						[
+							"heading",
+							"&copy;"
+						]
+					]
 				]
 			]
-		]);
+		);
 	});
 });
 
@@ -179,12 +240,12 @@ describe('validDocument sources', () => {
 			return [validDocument(next).source, validDocument(next).source];
 		});
 		expect(sources).toEqual([
-				"\uFEFF>[a|b *} {x} café* x1](./rel)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-				"\uFEFF---\r\n\r\n\r\n<Note\r\n\tkind=\"plain\" level={true}\r\n\topen=\"</script>\" />\r\n\r\n<A_b\r\n\tlevel>\r\n**!**\r\ntab\there `\t[a](b)` ![x \\] y](mailto:a@b.c)\r\n</A_b>",
-				"[} **Beta \\` **1 < 2** a_b** {x}](x\\*y)\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](mailto:a@b.c) a|b tab\there*\r\n> **} a_b *#tag ![](x\\*y) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-				"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](https://x.dev/a) a|b**\r\n\t*1 < 2* [!](./rel)\r\n\r\n---",
-				"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](./rel) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](mailto:a@b.c) a_b* #tag](./rel)",
-				">`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](./rel) ![logo *b*](/p?q=1#h)\n>\n> [a|b {x} \\] a|b](mailto:a@b.c) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\* 1 < 2](mailto:a@b.c)\n\n<script>\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n<Note kind={false} level='\"q\"' open>*Beta* \\*</Note>\n \t\n<style>\n\tp { color: red; }\n</style>\n\n\n<A_b level={1} kind={true}>`\t[a](b)` *tab\there*</A_b>",
+			"\uFEFF>[a|b *} {x} café* x1](mailto:a@b.c)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
+			"\uFEFF<style>\n\tp { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](f(a(b)))\n> \\`\n>\n>[&copy; #tag #tag](/p?q=1#h)",
+			"[} **Beta \\` **1 < 2** a_b** {x}](f(a(b)))\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](x\\*y) a|b tab\there*\r\n> **} a_b *#tag ![](https://en.wikipedia.org/wiki/A_(b)) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
+			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](x\\*y)\r\n\r\n---",
+			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](mailto:a@b.c) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x\\*y) a_b* #tag](x\\*y)",
+			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](mailto:a@b.c) ![logo *b*](./rel)\n>\n> [a|b {x} \\] a|b](x\\*y) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\* 1 < 2](x\\*y)\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\* *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
 		]);
 	});
 
@@ -198,6 +259,8 @@ describe('validDocument sources', () => {
 			'](./rel)',
 			'](mailto:a@b.c)',
 			'](x\\*y)',
+			'](https://en.wikipedia.org/wiki/A_(b))',
+			'](f(a(b)))',
 			'="plain"',
 			'="{x} }"',
 			'="\\ &copy;"',
@@ -230,9 +293,11 @@ describe('validDocument sources', () => {
 	});
 
 	it('puts code blocks with blank lines and several lines in the model', () => {
-		const code = documents().flatMap((doc) => doc.model.blocks.filter((block) => block.kind === 'codeBlock'));
-		expect(code.some((block) => block.text !== '' && block.text.split('\n').includes(''))).toBe(true);
-		expect(code.some((block) => block.text.includes('\n'))).toBe(true);
+		const code = documents().flatMap((doc) =>
+			doc.model.blocks.flatMap((block) => (block.kind === 'codeBlock' ? [block.value] : []))
+		);
+		expect(code.some((value) => value !== '' && value.split('\n').includes(''))).toBe(true);
+		expect(code.some((value) => value.includes('\n'))).toBe(true);
 	});
 
 	it('places a script or style first and last', () => {
@@ -296,7 +361,8 @@ describe('withInjection', () => {
 
 	it('lists injections with positions inside their source', () => {
 		expect(INJECTIONS.filter((entry) => entry.at === '').map((entry) => entry.name)).toEqual([
-			'blank line in component children'
+			'blank line in component children',
+			'blank line inside a list'
 		]);
 		for (const entry of INJECTIONS) {
 			const row = entry.source.split('\n')[entry.line] as string;

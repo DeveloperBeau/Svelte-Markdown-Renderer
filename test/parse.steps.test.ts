@@ -15,26 +15,29 @@ function steps(body: string): number {
 	return count;
 }
 
-// One step per line the block scanner consumes, plus one per inline character.
+// One step per line the block scanner consumes, plus one per character an inline, tag or search loop passes.
 describe('scanMarkdown step counts', () => {
 	it('counts a one-line paragraph', () => {
 		expect(steps('ab')).toBe(1 + 2);
 	});
 
 	it('counts inline constructs and blank lines', () => {
-		expect(steps('*a* `b`\n\n[c](d)')).toBe(3 + 7 + 6);
+		// Lines, inline characters, then the code span search (2) and the URL scan (2).
+		expect(steps('*a* `b`\n\n[c](d)')).toBe(3 + 7 + 6 + 2 + 2);
 	});
 
 	it('counts headings, lists and fenced code', () => {
 		expect(steps('## h\n- x\n\n```\nq\n```')).toBe(6 + 1 + 1);
 	});
 
-	it('counts the lines of a style element and a rule', () => {
-		expect(steps('<style>\na\n</style>\n---')).toBe(3 + 1);
+	it('counts the closing tag search of a style element and a rule', () => {
+		// The search for </style> passes 10 characters; the rule is one line.
+		expect(steps('<style>\na\n</style>\n---')).toBe(10 + 1);
 	});
 
-	it('counts every component tag character after "<"', () => {
-		expect(steps('<A b="1" />')).toBe(10);
+	it('counts component tag characters and value searches', () => {
+		// A, space, b, =, the value search past 1, space, / and >.
+		expect(steps('<A b="1" />')).toBe(8);
 	});
 
 	it('counts paragraph line joins as characters', () => {

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { MarkdownError } from '../src/entities/MarkdownError.js';
 import { parseMarkdown } from '../src/domain/parse.js';
-import { blockText, validDocument, withInjection } from './fuzz/generate.js';
+import { blockText, strip, validDocument, withInjection } from './fuzz/generate.js';
 import { INJECTIONS, type Injection } from './fuzz/injections.js';
 import { fuzzIterations, fuzzSeeds, pick, prng, runSeeded, type Random } from './fuzz/prng.js';
 import { between } from './fuzz/rng.js';
@@ -30,7 +30,7 @@ describe('parse fuzz: valid documents parse to their model', () => {
 			runSeeded(seed, fuzzIterations(), (next) => {
 				const { source, model } = validDocument(next);
 				const { blocks } = parseMarkdown(source, 'f.md', between(next, 1, 30));
-				expect(blocks.map((block) => block.kind)).toEqual(model.blocks.map((block) => block.kind));
+				expect(strip(blocks)).toEqual(model.blocks);
 				expect(blocks.map(blockText)).toEqual(model.text);
 			});
 		});
