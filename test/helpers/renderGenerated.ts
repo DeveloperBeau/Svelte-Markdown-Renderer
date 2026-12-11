@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compile, VERSION } from 'svelte/compiler';
@@ -25,15 +25,6 @@ let folders: string[] = [];
 const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY', 'EEXIST']);
 const RETRIES = 5;
 
-/** The text of `file`, or null when it can not be read. */
-async function contents(file: string): Promise<string | null> {
-	try {
-		return await readFile(file, 'utf8');
-	} catch {
-		return null;
-	}
-}
-
 /**
  * Writes `text` to a unique temp name beside `file`, then renames it into place, so readers never see a partial
  * file. Concurrent writers of a content-hashed file write the same text, but on Windows a rename onto a file
@@ -49,11 +40,10 @@ export async function writeAtomic(file: string, text: string, move: (from: strin
 				await move(temp, file);
 				return;
 			} catch (error) {
-				const code = (error as NodeJS.ErrnoException).code ?? '';
-				if (!BUSY.has(code)) throw error;
-				if ((await contents(file)) === text) return;
+				if (!BUSY.has(String((error as NodeJS.ErrnoException).code))) throw error;
+				if (existsSync(file) && readFileSync(file, 'utf8') === text) return;
 				if (attempt === RETRIES) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 10 * attempt));
+				await new Promise((resolve) => setTimeout(resolve, 20));
 			}
 		}
 	} finally {
