@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Seeds every fuzz test always runs. A random seed is added on top unless FUZZ_FIXED_ONLY=1. */
-export const FIXED_SEEDS: readonly number[] = [1, 2, 3, 0xc0ffee, 0xdeadbeef];
+export const FIXED_SEEDS: readonly number[] = [1, 2, 3, 0xc0ffee, 0xdeadbeef, 1576477447];
 
 export type Random = () => number;
 type Env = Record<string, string | undefined>;
