@@ -84,7 +84,7 @@ function merge(nodes: ModelInline[]): ModelInline[] {
 	for (const node of nodes) {
 		const last = out.at(-1);
 		if (node.kind === 'text' && last?.kind === 'text') last.value += node.value;
-		else out.push(node.kind === 'text' ? { ...node } : node);
+		else out.push({ ...node });
 	}
 	return out;
 }
@@ -176,41 +176,46 @@ function component(next: Random, locals: readonly string[]): Chunk {
 
 type Kind = Block['kind'];
 
-function block(next: Random, kind: Kind, locals: readonly string[]): Chunk {
-	if (kind === 'heading') {
+/** One maker per block kind; the document draws kinds from these keys. */
+const MAKERS: Record<Kind, (next: Random, locals: readonly string[]) => Chunk> = {
+	heading(next) {
 		const level = between(next, 2, 3);
 		const content = inline(next, 1);
-		return { src: `${'#'.repeat(level)} ${content.src}`, block: { kind, level, children: content.nodes } };
-	}
-	if (kind === 'paragraph') {
+		return { src: `${'#'.repeat(level)} ${content.src}`, block: { kind: 'heading', level, children: content.nodes } };
+	},
+	paragraph(next) {
 		const content = inline(next, between(next, 1, 3));
-		return { src: content.src, block: { kind, children: content.nodes } };
-	}
-	if (kind === 'list') {
+		return { src: content.src, block: { kind: 'paragraph', children: content.nodes } };
+	},
+	list(next) {
 		const ordered = oneIn(next, 2);
 		const items = some(next, 1, 3, () => inline(next, between(next, 1, 2)));
 		const src = items.map((entry, k) => (ordered ? `${k + 1}. ` : '- ') + entry.src).join('\n');
-		return { src, block: { kind, ordered, items: items.map((entry) => entry.nodes) } };
-	}
-	if (kind === 'quote') {
+		return { src, block: { kind: 'list', ordered, items: items.map((entry) => entry.nodes) } };
+	},
+	quote(next) {
 		const paragraphs = some(next, 1, 2, () => inline(next, between(next, 1, 2)));
 		const prefix = () => pick(next, ['> ', '>']);
 		const src = paragraphs.map((para) => para.src.split('\n').map((row) => prefix() + row).join('\n')).join('\n>\n');
 		const children = paragraphs.map((para): ModelBlock => ({ kind: 'paragraph', children: para.nodes }));
-		return { src, block: { kind, children } };
-	}
-	if (kind === 'codeBlock') {
+		return { src, block: { kind: 'quote', children } };
+	},
+	codeBlock(next) {
 		const value = some(next, 0, 3, () => pick(next, CODE_LINES)).join('\n');
 		const lang = pick(next, ['', 'ts', 'c++']);
 		const fence = pick(next, ['```', '````']);
 		const body = value === '' && oneIn(next, 2) ? '' : `${value}\n`;
-		return { src: `${fence}${lang}\n${body}${fence}`, block: { kind, lang: lang === '' ? null : lang, value } };
-	}
-	if (kind === 'rule') return { src: '---', block: { kind } };
-	return component(next, locals);
-}
+		return { src: `${fence}${lang}\n${body}${fence}`, block: { kind: 'codeBlock', lang: lang === '' ? null : lang, value } };
+	},
+	rule() {
+		return { src: '---', block: { kind: 'rule' } };
+	},
+	component
+};
 
-const KINDS: readonly Kind[] = ['heading', 'paragraph', 'list', 'quote', 'codeBlock', 'rule', 'component'];
+const KINDS = Object.keys(MAKERS) as Kind[];
+/** A blank line between two lists of one kind is rejected, so a list never follows a list. */
+const AFTER_LIST = KINDS.filter((kind) => kind !== 'list');
 
 function scriptChunk(next: Random): Chunk {
 	const open = pick(next, ['<script>', '<script lang="ts">', "<script\n  lang='ts'\n>"]);
@@ -218,7 +223,6 @@ function scriptChunk(next: Random): Chunk {
 }
 
 const STYLE: Chunk = { src: '<style>\n\tp { color: red; }\n</style>', block: null };
-const RULE: Chunk = { src: '---', block: { kind: 'rule' } };
 
 /**
  * The blocks of a document, plus a script and a style when `extras` is set, in a random order. A list never
@@ -227,9 +231,11 @@ const RULE: Chunk = { src: '---', block: { kind: 'rule' } };
 function chunks(next: Random, extras: boolean): Chunk[] {
 	const withScript = extras && oneIn(next, 2);
 	const list: Chunk[] = [];
+	let previous: Kind | null = null;
 	for (let k = between(next, 1, 6); k > 0; k--) {
-		const kinds = list.at(-1)?.block?.kind === 'list' ? KINDS.filter((kind) => kind !== 'list') : KINDS;
-		list.push(block(next, pick(next, kinds), withScript ? LOCALS : []));
+		const kind: Kind = pick(next, previous === 'list' ? AFTER_LIST : KINDS);
+		list.push(MAKERS[kind](next, withScript ? LOCALS : []));
+		previous = kind;
 	}
 	const insert = (chunk: Chunk) => list.splice(int(next, list.length + 1), 0, chunk);
 	if (withScript) insert(scriptChunk(next));
@@ -256,14 +262,10 @@ export function validDocument(next: Random): { source: string; model: Model } {
 	return { source: wrap(next, assemble(next, list).source).source, model: { blocks, text: blocks.map(blockText) } };
 }
 
-/**
- * A valid document (without a script or style) with one injected construct, and where parsing must fail. A rule
- * separates an injection that starts with a list marker from a list before it.
- */
+/** A valid document (without a script or style) with one injected construct, and where parsing must fail. */
 export function withInjection(next: Random, entry: Injection): { source: string; line: number; column: number } {
 	const list = chunks(next, false);
-	let index = entry.atEnd === true ? list.length : int(next, list.length + 1);
-	if (/^(?:-|\d+\.) /.test(entry.source) && list[index - 1]?.block?.kind === 'list') list.splice(index++, 0, RULE);
+	const index = entry.atEnd === true ? list.length : int(next, list.length + 1);
 	list.splice(index, 0, { src: entry.source, block: null });
 	const { source, lines } = assemble(next, list);
 	return { source: wrap(next, source).source, line: (lines[index] as number) + entry.line, column: entry.column };

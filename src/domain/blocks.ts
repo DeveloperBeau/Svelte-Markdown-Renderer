@@ -80,7 +80,7 @@ function heading(ctx: Context, line: Line): Block {
 	while (content.charAt(end - 1) === ' ' || content.charAt(end - 1) === '\t') end--;
 	let hashes = end;
 	while (content.charAt(hashes - 1) === '#') hashes--;
-	if (hashes < end && BLANK.test(content.charAt(hashes - 1))) {
+	if (BLANK.test(content.charAt(hashes - 1))) {
 		fail(ctx, { line: line.line, column: line.column + level + 1 + hashes }, 'Expected no closing "#" sequence on a heading.');
 	}
 	ctx.step();
@@ -140,7 +140,7 @@ function list(ctx: Context, lines: Line[], index: number): [Block, number] {
 	}
 	let after = i;
 	while (after < lines.length && BLANK.test((lines[after] as Line).text)) after++;
-	const resumed = after > i && after < lines.length ? LIST.exec((lines[after] as Line).text) : null;
+	const resumed = after < lines.length ? LIST.exec((lines[after] as Line).text) : null;
 	if (resumed !== null && resumed[0].startsWith('-') !== ordered) {
 		fail(ctx, lines[i] as Line, 'Expected no blank line inside a list: it would split the list in two.');
 	}

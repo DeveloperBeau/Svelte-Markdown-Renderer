@@ -891,6 +891,13 @@ describe('parseMarkdown: what the author wrote is kept or rejected', () => {
 		expect(blocks('x\n-:-')).toEqual([p(1, 1, t('x\n-:-'))]);
 	});
 
+	it('reads two-digit item numbers', () => {
+		const body = Array.from({ length: 10 }, (_, k) => `${k + 1}. i${k + 1}`).join('\n');
+		expect(blocks(body)).toEqual([
+			{ kind: 'list', ordered: true, items: Array.from({ length: 10 }, (_, k) => [t(`i${k + 1}`)]), line: 1, column: 1 }
+		]);
+	});
+
 	it('requires ordered lists to count from 1', () => {
 		expect(fails('3. three\n4. four')).toEqual([1, 1, 'Expected list item number 1, but found 3.']);
 		expect(fails('1. a\n2. b\n4. d')).toEqual([3, 1, 'Expected list item number 3, but found 4.']);
@@ -948,6 +955,7 @@ describe('parseMarkdown: what the author wrote is kept or rejected', () => {
 		expect(fails('```ts  \nx\n```')).toEqual([1, 6, message]);
 		expect(fails('```\nx\n```  ')).toEqual([3, 4, message]);
 		expect(blocks('<Note a="1" \n b="2" />')).toHaveLength(1);
+		expect(blocks('<Note   a="1"   b="2" />')).toHaveLength(1);
 		expect(blocks('<Note a="x  \ny" />')).toHaveLength(1);
 	});
 
@@ -1017,6 +1025,7 @@ describe('parseScript', () => {
 
 	it('reports body errors after a spread-out open tag', () => {
 		expect(scriptAt("<script\n  lang='ts'\n>\nfetch();</script>")).toEqual([6, 1]);
+		expect(scriptAt("<script\n  lang='ts'\n>\nlet x: = 1;</script>")).toEqual([6, 8]);
 	});
 
 	it('accepts dots inside subpath names', () => {

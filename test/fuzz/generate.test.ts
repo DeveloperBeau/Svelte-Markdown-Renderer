@@ -300,6 +300,16 @@ describe('validDocument sources', () => {
 		expect(code.some((value) => value.includes('\n'))).toBe(true);
 	});
 
+	it('follows a list with every other kind of block', () => {
+		const after = new Set<string>();
+		for (const { model } of documents()) {
+			model.blocks.forEach((block, k) => {
+				if (k > 0 && model.blocks[k - 1]?.kind === 'list') after.add(block.kind);
+			});
+		}
+		expect([...after].sort()).toEqual(['codeBlock', 'component', 'heading', 'paragraph', 'quote', 'rule']);
+	});
+
 	it('places a script or style first and last', () => {
 		const sources = documents().map((doc) => doc.source.replace(/^\uFEFF/, ''));
 		expect(sources.some((s) => /^<(?:script|style)/.test(s))).toBe(true);

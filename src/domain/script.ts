@@ -114,7 +114,7 @@ function allowedSpecifier(from: string): boolean {
 	const name = (scoped ? (parts[0] as string).slice(1) : parts[0]) as string;
 	if (!SEGMENT.test(name) || BUILTINS.has(name)) return false;
 	if (scoped && !(parts.length > 1 && SEGMENT.test(parts[1] as string))) return false;
-	return parts.slice(scoped ? 2 : 1).every((segment) => segment !== '.' && segment !== '..');
+	return parts.every((segment) => segment !== '.' && segment !== '..');
 }
 
 /** Walks the AST with an explicit stack, so a deeply nested program can not overflow the call stack. */

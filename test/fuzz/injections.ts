@@ -6,7 +6,8 @@ import { pick, type Random } from './prng.js';
 import { oneIn } from './rng.js';
 
 /**
- * One unsupported construct. `source` is inserted as its own block, `line` (0-based, within `source`) and
+ * One unsupported construct. Entries that hold a list start with a paragraph line, so a list just before the
+ * injection can never run into them. `source` is inserted as its own block, `line` (0-based, within `source`) and
  * `column` (1-based) are where parsing must fail, and `at` is the text that starts there. `atEnd` entries go
  * after every other block, so nothing later can close them.
  */
@@ -34,8 +35,8 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'autolink', source: 'go <https://x.dev>', line: 0, column: 4, at: '<https:' },
 	{ name: 'hard break (spaces)', source: 'line  \nnext', line: 0, column: 5, at: '  ' },
 	{ name: 'hard break (backslash)', source: 'line\\\nnext', line: 0, column: 5, at: '\\' },
-	{ name: 'nested list', source: '- a\n  - b', line: 1, column: 3, at: '- b' },
-	{ name: 'empty list item', source: '- a\n- ', line: 1, column: 1, at: '- ' },
+	{ name: 'nested list', source: 'intro\n- a\n  - b', line: 2, column: 3, at: '- b' },
+	{ name: 'empty list item', source: 'intro\n- a\n- ', line: 2, column: 1, at: '- ' },
 	{ name: 'component mid-paragraph', source: 'text <Note />', line: 0, column: 6, at: '<Note' },
 	{ name: 'text after a component', source: '<Note /> x', line: 0, column: 10, at: 'x' },
 	{ name: 'unclosed fence', source: '```ts\ncode', line: 0, column: 1, at: '```', atEnd: true },
@@ -75,8 +76,8 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'reserved import name', source: script("import metadata from './m.js';"), line: 1, column: 8, at: 'metadata' },
 	{ name: 'unbalanced ( in a URL', source: 'see [a](f(x)', line: 0, column: 8, at: '(f(x)' },
 	{ name: 'table without a leading pipe', source: 'a | b\n--- | ---', line: 1, column: 1, at: '--- | ---' },
-	{ name: 'ordered list not starting at 1', source: '3. three', line: 0, column: 1, at: '3.' },
-	{ name: 'ordered list skipping a number', source: '1. a\n3. c', line: 1, column: 1, at: '3.' },
+	{ name: 'ordered list not starting at 1', source: 'intro\n3. three', line: 1, column: 1, at: '3.' },
+	{ name: 'ordered list skipping a number', source: 'intro\n1. a\n3. c', line: 2, column: 1, at: '3.' },
 	{ name: 'lazy quote continuation', source: '> quoted\ncontinued', line: 1, column: 1, at: 'continued' },
 	{ name: 'rule of four dashes', source: '----', line: 0, column: 1, at: '----' },
 	{ name: 'rule of stars', source: '***', line: 0, column: 1, at: '***' },
@@ -84,13 +85,13 @@ export const INJECTIONS: readonly Injection[] = [
 	{ name: 'closing hashes', source: '## Title ##', line: 0, column: 10, at: '##' },
 	{ name: 'plus list marker', source: '+ item', line: 0, column: 1, at: '+ ' },
 	{ name: 'indented code', source: '    code', line: 0, column: 1, at: '    code' },
-	{ name: 'blank line inside a list', source: '- a\n\n- b', line: 1, column: 1, at: '' },
+	{ name: 'blank line inside a list', source: 'intro\n- a\n\n- b', line: 2, column: 1, at: '' },
 	{ name: 'block syntax in component children', source: '<Note>\n- a\n</Note>', line: 1, column: 1, at: '- a' },
 	{ name: 'trailing spaces after a rule', source: '---  ', line: 0, column: 4, at: '  ' },
 	{ name: 'trailing spaces after a component', source: '<Note />  ', line: 0, column: 9, at: '  ' },
 	{ name: 'trailing spaces after a style', source: '<style>\n</style>  ', line: 1, column: 9, at: '  ' },
 	{ name: 'trailing spaces on a fence', source: '```ts  \nx\n```', line: 0, column: 6, at: '  ' },
-	{ name: 'tab before a list marker', source: '- a\n\t- b', line: 1, column: 1, at: '\t- b' },
+	{ name: 'tab before a list marker', source: 'intro\n- a\n\t- b', line: 2, column: 1, at: '\t- b' },
 	{ name: 'parent segment in a package subpath', source: script("import a from 'pkg/../../x.js';"), line: 1, column: 15, at: "'pkg/" }
 ];
 

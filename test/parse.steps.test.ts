@@ -40,6 +40,22 @@ describe('scanMarkdown step counts', () => {
 		expect(steps('<A b="1" />')).toBe(8);
 	});
 
+	it('counts the image alt scan', () => {
+		// One line, seven characters, the alt scan (1) and the URL scan (2).
+		expect(steps('![a](b)')).toBe(1 + 7 + 1 + 2);
+	});
+
+	it('counts a failed closing tag search up to the end of the body', () => {
+		let count = 0;
+		expect(() =>
+			scanMarkdown('<Note>ab', 'post.md', 1, options, () => {
+				count++;
+			})
+		).toThrow('Expected a closing </Note>.');
+		// N, o, t, e and > in the tag, then the search past a and b.
+		expect(count).toBe(5 + 2);
+	});
+
 	it('counts paragraph line joins as characters', () => {
 		expect(steps('a\nb')).toBe(2 + 3);
 	});
