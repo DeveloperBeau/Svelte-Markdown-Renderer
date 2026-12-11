@@ -525,7 +525,9 @@ describe('renderSvelte: collisions', () => {
 		const at = (line: number) => ({ line, column: 2 });
 		const tagged: Block = { ...component('Smr__X'), ...at(4) };
 		const ident: PropValue = { kind: 'identifier', name: 'Smr__X', ...at(6) };
-		const other: Block = { ...component('Note', [['a', str('x')], ['b', { kind: 'identifier', name: 'y', ...at(9) }]]), ...at(8) };
+		// A hand-built string prop with a stray `name` is not a use: only identifier props are.
+		const stray = { kind: 'string', value: 'x', name: 'Smr__X', ...at(9) } as PropValue;
+		const other: Block = { ...component('Note', [['a', stray], ['b', { kind: 'identifier', name: 'y', ...at(9) }]]), ...at(8) };
 		const user: Block = { ...component('Note', [['a', ident]]), ...at(5) };
 		const group = (children: LayoutNode[]): LayoutNode => ({ kind: 'group', element: 'div', children, ...at(7) });
 		const quote = (children: Block[]): LayoutNode => ({ kind: 'quote', children, ...at(7) });

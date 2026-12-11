@@ -57,7 +57,9 @@ export function blockTexts(html: string, extra: BlockTags = {}): string[] {
 			throw new Error(`Malformed HTML at ${error.startLine}:${error.startCol}: ${error.code}`);
 		}
 	});
-	const sets: Sets = { blocks: new Set([...BLOCKS, ...(extra.blocks ?? [])]), exact: new Set(['pre', ...(extra.exact ?? [])]) };
+	const sets = { blocks: new Set(BLOCKS), exact: new Set(['pre']) };
+	extra.blocks?.forEach((tag) => sets.blocks.add(tag));
+	extra.exact?.forEach((tag) => sets.exact.add(tag));
 	const out: string[] = [];
 	for (const child of fragment.childNodes) collect(child, sets, out);
 	return out;
