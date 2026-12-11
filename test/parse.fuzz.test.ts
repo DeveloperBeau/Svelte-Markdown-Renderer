@@ -28,7 +28,7 @@ describe('parse fuzz: valid documents parse to their model', () => {
 	for (const seed of fuzzSeeds()) {
 		it(`seed ${seed}`, () => {
 			runSeeded(seed, fuzzIterations(), (next) => {
-				const { source, model } = validDocument(next);
+				const { source, model } = validDocument(next, 'parse');
 				const { blocks } = parseMarkdown(source, 'f.md', between(next, 1, 30));
 				expect(strip(blocks)).toEqual(model.blocks);
 				expect(blocks.map(blockText)).toEqual(model.text);

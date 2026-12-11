@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Block, Inline } from '../../src/entities/tree.js';
 import { parseMarkdown } from '../../src/domain/parse.js';
 import { DEFAULT_SCHEMES, isSafeUrl } from '../../src/domain/url.js';
-import { blockText, collapse, inlineText, validDocument, withInjection } from './generate.js';
+import { blockText, collapse, inlineText, URL_POOLS, validDocument, withInjection } from './generate.js';
 import { INJECTIONS, RENDER_INJECTIONS, UNSAFE_URLS, wrap } from './injections.js';
 import { FIXED_SEEDS, prng, type Random } from './prng.js';
 import { between, int, oneIn, some } from './rng.js';
@@ -269,6 +269,42 @@ describe('validDocument URLs', () => {
 		];
 		return [...own, ...Object.values(node).flatMap(urls)];
 	}
+
+	const docs = (poolName: 'render' | 'parse') =>
+		FIXED_SEEDS.flatMap((seed) => {
+			const next = prng(seed);
+			return Array.from({ length: DOCS_PER_SEED }, () => validDocument(next, poolName));
+		});
+
+	it('draws parse-pool URLs with backslashes and every parse-only value, which the render pool never holds', () => {
+		const parse = docs('parse').flatMap((doc) => urls(doc.model.blocks));
+		expect(parse.some(([, url]) => url.includes('\\'))).toBe(true);
+		for (const url of ['x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)']) {
+			for (const kind of ['link', 'image']) expect(parse.some((found) => found[0] === kind && found[1] === url), `${kind} ${url}`).toBe(true);
+		}
+		expect(parse.some(([kind, url]) => kind === 'image' && url === 'mailto:a@b.c')).toBe(true);
+		const render = docs('render').flatMap((doc) => urls(doc.model.blocks));
+		expect(render.length).toBeGreaterThan(0);
+		expect(render.filter(([, url]) => url.includes('\\') || url.startsWith('//'))).toEqual([]);
+	});
+
+	it('lists the pools, and resets to the render pool after a parse-pool document', () => {
+		expect(URL_POOLS.parse.image).toEqual([...URL_POOLS.render.image, 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
+		expect(URL_POOLS.parse.link).toEqual(URL_POOLS.parse.image);
+		expect(URL_POOLS.render.link).toEqual([...URL_POOLS.render.image, 'mailto:a@b.c']);
+		expect(URL_POOLS.render.href).toEqual(['plain', '{x} }', '</script>', "it's"]);
+		expect(URL_POOLS.parse.href).toEqual(['plain', '{x} }', '\\ &copy;', '</script>', "it's", 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
+		// withInjection sets no pool, so it shows which pool is left in place after a parse-pool document.
+		const injected = () => {
+			const next = prng(11);
+			return Array.from({ length: 40 }, () => withInjection(next, INJECTIONS[0] as (typeof INJECTIONS)[0]).source);
+		};
+		const before = injected();
+		const next = prng(7);
+		for (let k = 0; k < 20; k++) validDocument(next, 'parse');
+		expect(injected()).toEqual(before);
+		expect(before.some((source) => source.includes('](x*y)'))).toBe(true);
+	});
 
 	it('uses only URLs the renderer accepts with the default schemes', () => {
 		const found = documents().flatMap((doc) => urls(doc.model.blocks));

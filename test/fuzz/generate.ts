@@ -55,17 +55,38 @@ const ALTS: readonly [string, string][] = [
 	['logo *b*', 'logo *b*'],
 	['x \\] y', 'x ] y']
 ];
-/**
- * URLs the renderer accepts with its default schemes: images take no `mailto`, and no URL holds a backslash (the
- * parser keeps backslashes in URLs as written, which `parse.test.ts` covers, and the renderer rejects them).
- */
+/** URLs for images, links and `href` string props. */
+export type UrlPool = { image: readonly string[]; link: readonly string[]; href: readonly string[] };
+/** Which pool a document draws from: `render` URLs pass the renderer's default checks, `parse` ones need not. */
+export type PoolName = 'render' | 'parse';
+
+/** URLs the renderer accepts with its default schemes: images take no `mailto`, and no URL holds a backslash. */
 const IMAGE_URLS = ['https://x.dev/a', '/p?q=1#h', './rel', 'x*y', 'https://en.wikipedia.org/wiki/A_(b)', 'f(a(b))'];
-const LINK_URLS = [...IMAGE_URLS, 'mailto:a@b.c'];
+/**
+ * URLs the parser must keep exactly as written but the renderer rejects: backslashes (escapes are not processed
+ * in URLs), a leading "//", and schemes outside the defaults.
+ */
+const PARSE_ONLY_URLS = ['x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c'];
 const NAMES = ['Note', 'Callout2', 'A_b'];
 const PROPS = ['kind', 'level', 'open', 'href', 'value'];
 const STRINGS = ['plain', '{x} }', '\\ &copy;', '</script>', "it's"];
-/** Strings for an `href` prop: the renderer rejects a URL holding a backslash. */
-const URL_STRINGS = STRINGS.filter((value) => !value.includes('\\'));
+
+/** The URL pools by name. */
+export const URL_POOLS: Readonly<Record<PoolName, UrlPool>> = {
+	render: {
+		image: IMAGE_URLS,
+		link: [...IMAGE_URLS, 'mailto:a@b.c'],
+		href: STRINGS.filter((value) => !value.includes('\\'))
+	},
+	parse: {
+		image: [...IMAGE_URLS, ...PARSE_ONLY_URLS],
+		link: [...IMAGE_URLS, ...PARSE_ONLY_URLS],
+		href: [...STRINGS, ...PARSE_ONLY_URLS]
+	}
+};
+
+/** The pool the document being generated draws from; set for the length of one `validDocument` call. */
+let pool: UrlPool = URL_POOLS.render;
 const NUMBERS: readonly [string, number][] = [
 	['1', 1],
 	['-2', -2],
@@ -128,12 +149,12 @@ function item(next: Random, depth: number, inLink: boolean): Piece {
 	}
 	if (choice === 3) {
 		const [alt, value] = pick(next, ALTS);
-		const url = pick(next, IMAGE_URLS);
+		const url = pick(next, pool.image);
 		return { src: `![${alt}](${url})`, nodes: [{ kind: 'image', src: url, alt: value }] };
 	}
 	if (choice === 4 && !inLink) {
 		const inner = run(next, depth + 1, true);
-		const url = pick(next, LINK_URLS);
+		const url = pick(next, pool.link);
 		return { src: `[${inner.src}](${url})`, nodes: [{ kind: 'link', href: url, children: inner.nodes }] };
 	}
 	const strong = choice === 5;
@@ -151,7 +172,7 @@ function inline(next: Random, lines: number): Piece {
 function prop(next: Random, name: string, locals: readonly string[]): [string, [string, ModelProp]] {
 	const sort = int(next, locals.length > 0 && name !== 'href' ? 6 : 5);
 	if (sort === 0) {
-		const value = pick(next, name === 'href' ? URL_STRINGS : STRINGS);
+		const value = pick(next, name === 'href' ? pool.href : STRINGS);
 		return [`="${value}"`, [name, { kind: 'string', value }]];
 	}
 	if (sort === 1) {
@@ -264,11 +285,19 @@ function assemble(next: Random, list: Chunk[]): { source: string; lines: number[
 	return { source, lines };
 }
 
-/** A random valid document and the blocks it must parse to. */
-export function validDocument(next: Random): { source: string; model: Model } {
-	const list = chunks(next, true);
-	const blocks = list.flatMap((chunk) => (chunk.block === null ? [] : [chunk.block]));
-	return { source: wrap(next, assemble(next, list).source).source, model: { blocks, text: blocks.map(blockText) } };
+/**
+ * A random valid document and the blocks it must parse to. With the `render` pool (the default) every URL passes
+ * the renderer's default checks; the `parse` pool adds URLs only the parser accepts.
+ */
+export function validDocument(next: Random, poolName: PoolName = 'render'): { source: string; model: Model } {
+	pool = URL_POOLS[poolName];
+	try {
+		const list = chunks(next, true);
+		const blocks = list.flatMap((chunk) => (chunk.block === null ? [] : [chunk.block]));
+		return { source: wrap(next, assemble(next, list).source).source, model: { blocks, text: blocks.map(blockText) } };
+	} finally {
+		pool = URL_POOLS.render;
+	}
 }
 
 /** A valid document (without a script or style) with one injected construct, and where parsing must fail. */
