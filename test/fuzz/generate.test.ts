@@ -5,8 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Block, Inline } from '../../src/entities/tree.js';
 import { parseMarkdown } from '../../src/domain/parse.js';
-import { blockText, collapse, inlineText, validDocument, withInjection } from './generate.js';
-import { INJECTIONS, wrap } from './injections.js';
+import { DEFAULT_SCHEMES, isSafeUrl } from '../../src/domain/url.js';
+import { blockText, collapse, inlineText, URL_POOLS, validDocument, withInjection } from './generate.js';
+import { INJECTIONS, RENDER_INJECTIONS, UNSAFE_URLS, wrap } from './injections.js';
 import { FIXED_SEEDS, prng, type Random } from './prng.js';
 import { between, int, oneIn, some } from './rng.js';
 
@@ -254,6 +255,68 @@ describe('validDocument', () => {
 	});
 });
 
+describe('validDocument URLs', () => {
+	/** Every link href, image src and string href prop in the model, as [kind, url] pairs (props count as links). */
+	function urls(value: unknown): [string, string][] {
+		if (Array.isArray(value)) return value.flatMap(urls);
+		if (typeof value !== 'object' || value === null) return [];
+		const node = value as Record<string, unknown>;
+		const props = node.kind === 'component' ? (node.props as [string, { kind: string; value: unknown }][]) : [];
+		const own: [string, string][] = [
+			...(node.kind === 'link' ? [['link', node.href as string] as [string, string]] : []),
+			...(node.kind === 'image' ? [['image', node.src as string] as [string, string]] : []),
+			...props.filter(([name, value]) => name === 'href' && value.kind === 'string').map(([, value]): [string, string] => ['link', value.value as string])
+		];
+		return [...own, ...Object.values(node).flatMap(urls)];
+	}
+
+	const docs = (poolName: 'render' | 'parse') =>
+		FIXED_SEEDS.flatMap((seed) => {
+			const next = prng(seed);
+			return Array.from({ length: DOCS_PER_SEED }, () => validDocument(next, poolName));
+		});
+
+	it('draws parse-pool URLs with backslashes and every parse-only value, which the render pool never holds', () => {
+		const parse = docs('parse').flatMap((doc) => urls(doc.model.blocks));
+		expect(parse.some(([, url]) => url.includes('\\'))).toBe(true);
+		for (const url of ['x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)']) {
+			for (const kind of ['link', 'image']) expect(parse.some((found) => found[0] === kind && found[1] === url), `${kind} ${url}`).toBe(true);
+		}
+		expect(parse.some(([kind, url]) => kind === 'image' && url === 'mailto:a@b.c')).toBe(true);
+		const render = docs('render').flatMap((doc) => urls(doc.model.blocks));
+		expect(render.length).toBeGreaterThan(0);
+		expect(render.filter(([, url]) => url.includes('\\') || url.startsWith('//'))).toEqual([]);
+	});
+
+	it('lists the pools, and resets to the render pool after a parse-pool document', () => {
+		expect(URL_POOLS.parse.image).toEqual([...URL_POOLS.render.image, 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
+		expect(URL_POOLS.parse.link).toEqual(URL_POOLS.parse.image);
+		expect(URL_POOLS.render.link).toEqual([...URL_POOLS.render.image, 'mailto:a@b.c']);
+		expect(URL_POOLS.render.href).toEqual(['plain', '{x} }', '</script>', "it's"]);
+		expect(URL_POOLS.parse.href).toEqual(['plain', '{x} }', '\\ &copy;', '</script>', "it's", 'x\\*y', 'a\\b\\', '//cdn.x/a', 'javascript:void(0)', 'mailto:a@b.c']);
+		// withInjection sets no pool, so it shows which pool is left in place after a parse-pool document.
+		const injected = () => {
+			const next = prng(11);
+			return Array.from({ length: 40 }, () => withInjection(next, INJECTIONS[0] as (typeof INJECTIONS)[0]).source);
+		};
+		const before = injected();
+		const next = prng(7);
+		for (let k = 0; k < 20; k++) validDocument(next, 'parse');
+		expect(injected()).toEqual(before);
+		expect(before.some((source) => source.includes('](x*y)'))).toBe(true);
+	});
+
+	it('uses only URLs the renderer accepts with the default schemes', () => {
+		const found = documents().flatMap((doc) => urls(doc.model.blocks));
+		expect(new Set(found.map(([kind]) => kind))).toEqual(new Set(['link', 'image']));
+		for (const [kind, url] of found) {
+			expect(isSafeUrl(url, kind === 'link' ? DEFAULT_SCHEMES.link : DEFAULT_SCHEMES.image), `${kind} ${url}`).toBe(true);
+		}
+		expect(found.some(([kind, url]) => kind === 'link' && url.startsWith('mailto:'))).toBe(true);
+		expect(found.some(([kind, url]) => kind === 'link' && url === '</script>')).toBe(true);
+	});
+});
+
 describe('validDocument sources', () => {
 	it('match hand-written sources for three seeds', () => {
 		const sources = [1, 2, 3].flatMap((seed) => {
@@ -261,12 +324,12 @@ describe('validDocument sources', () => {
 			return [validDocument(next).source, validDocument(next).source];
 		});
 		expect(sources).toEqual([
-			"\uFEFF>[a|b *} {x} café* x1](mailto:a@b.c)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-			"\uFEFF<style>\n\tp { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](f(a(b)))\n> \\[\n>\n>[&copy; #tag #tag](/p?q=1#h)",
-			"[} **Beta \\[ **1 < 2** a_b** {x}](f(a(b)))\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](x\\*y) a|b tab\there*\r\n> **} a_b *#tag ![](https://en.wikipedia.org/wiki/A_(b)) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](x\\*y)\r\n\r\n---",
-			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](mailto:a@b.c) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x\\*y) a_b* #tag](x\\*y)",
-			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](mailto:a@b.c) ![logo *b*](./rel)\n>\n> [a|b {x} \\\\ a|b](x\\*y) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\_ 1 < 2](x\\*y)\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\_ *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
+			"\uFEFF>[a|b *} {x} café* x1](x*y)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\t:global(p) { color: red; }\r\n</style>",
+			"\uFEFF<style>\n\t:global(p) { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](mailto:a@b.c)\n> \\[\n>\n>[&copy; #tag #tag](/p?q=1#h)",
+			"[} **Beta \\[ **1 < 2** a_b** {x}](mailto:a@b.c)\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](https://en.wikipedia.org/wiki/A_(b)) a|b tab\there*\r\n> **} a_b *#tag ![](f(a(b))) #tag* &copy;**\r\n \t\r\n<style>\r\n\t:global(p) { color: red; }\r\n</style>",
+			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](https://en.wikipedia.org/wiki/A_(b))\r\n\r\n---",
+			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](x*y) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x*y) a_b* #tag](https://en.wikipedia.org/wiki/A_(b))",
+			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](x*y) ![logo *b*](./rel)\n>\n> [a|b {x} \\\\ a|b](https://en.wikipedia.org/wiki/A_(b)) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\_ 1 < 2](https://en.wikipedia.org/wiki/A_(b))\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\_ *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
 		]);
 	});
 
@@ -279,7 +342,7 @@ describe('validDocument sources', () => {
 			'](/p?q=1#h)',
 			'](./rel)',
 			'](mailto:a@b.c)',
-			'](x\\*y)',
+			'](x*y)',
 			'](https://en.wikipedia.org/wiki/A_(b))',
 			'](f(a(b)))',
 			'="plain"',
@@ -411,6 +474,55 @@ describe('withInjection', () => {
 			expect(row.slice(entry.column - 1).startsWith(entry.at), entry.name).toBe(true);
 		}
 		expect(INJECTIONS.filter((entry) => entry.atEnd === true).map((entry) => entry.name)).toEqual(['unclosed fence']);
+	});
+});
+
+describe('RENDER_INJECTIONS', () => {
+	it('lists every render injection by name', () => {
+		expect(RENDER_INJECTIONS.map((entry) => entry.name)).toEqual([
+			'javascript: link',
+			'mixed-case vbscript: link',
+			'data: image',
+			'file: image',
+			'image inside a link',
+			'unsafe link in a list',
+			'unsafe link in a heading',
+			'unsafe link in a quote',
+			'unsafe link in component children',
+			'javascript: href prop',
+			'data: src prop',
+			'vbscript: src prop'
+		]);
+	});
+
+	it('states positions inside their source, and none goes last', () => {
+		for (const entry of RENDER_INJECTIONS) {
+			const row = entry.source.split('\n')[entry.line] as string;
+			expect(row.slice(entry.column - 1).startsWith(entry.at), entry.name).toBe(true);
+			expect(entry.at, entry.name).not.toBe('');
+			expect(entry.atEnd, entry.name).toBeUndefined();
+		}
+	});
+
+	it('parses: each one is for the renderer to reject', () => {
+		for (const entry of RENDER_INJECTIONS) {
+			expect(() => parseMarkdown(entry.source, 'f.md', 1), entry.name).not.toThrow();
+		}
+	});
+});
+
+describe('UNSAFE_URLS', () => {
+	it('lists the Review Focus 3 cases', () => {
+		expect(UNSAFE_URLS).toEqual([
+			'javascript:alert(1)',
+			'JavaScript:alert(1)',
+			'VBScript:msgbox(1)',
+			'DATA:text/html,x',
+			' javascript:alert(1)',
+			'\x01javascript:alert(1)',
+			'java\tscript:alert(1)',
+			'jav\nascript:alert(1)'
+		]);
 	});
 });
 

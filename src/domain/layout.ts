@@ -10,7 +10,10 @@ import { COMPONENT, PROP, RESERVED_PROPS } from './component.js';
 /** What a layout's output is checked against: the heading range and the post's script imports. */
 export type LayoutLimits = { headingLevels: { min: number; max: number }; imports: readonly ScriptImport[] };
 
-/** The elements a group may render as: safe flow and sectioning elements only. Reused for any tag target. */
+/**
+ * The elements a group may render as: safe flow and sectioning elements that need no particular parent (so not
+ * `figcaption` or `summary`, which Svelte flags outside `figure` and `details`). Reused for any tag target.
+ */
 export const GROUP_ELEMENTS: ReadonlySet<string> = new Set([
 	'section',
 	'article',
@@ -21,9 +24,7 @@ export const GROUP_ELEMENTS: ReadonlySet<string> = new Set([
 	'main',
 	'nav',
 	'figure',
-	'figcaption',
 	'details',
-	'summary',
 	'address',
 	'hgroup',
 	'search'
