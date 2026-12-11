@@ -424,6 +424,7 @@ describe('applyLayout: well-formed fields', () => {
 	it('rejects a node that is not an object', () => {
 		expect(one(null)).toEqual([1, 1, 'layout rule 0: Expected a node object.']);
 		expect(one('paragraph')).toEqual([1, 1, 'layout rule 0: Expected a node object.']);
+		expect(one(undefined)).toEqual([1, 1, 'layout rule 0: Expected a node object.']);
 		expect(one({ kind: 'group', element: 'section', children: [7], line: 3, column: 2 })).toEqual([3, 2, 'layout rule 0: Expected a node object.']);
 	});
 

@@ -218,9 +218,12 @@ function block(c: Check, value: unknown, parent: Pos): Block {
 			case 'quote':
 				return { kind: 'quote', children: array(c, node.children, pos, 'quote children').map((child) => block(c, child, pos)), ...pos };
 			case 'codeBlock': {
-				const lang = node.lang === null ? null : text(c, node.lang, pos, 'code block lang');
-				if (lang !== null && !LANG.test(lang)) {
-					fail(c, pos, `Expected a code block language matching ${LANG} or null, but found ${JSON.stringify(lang)}.`);
+				let lang: string | null = null;
+				if (node.lang !== null) {
+					lang = text(c, node.lang, pos, 'code block lang');
+					if (!LANG.test(lang)) {
+						fail(c, pos, `Expected a code block language matching ${LANG} or null, but found ${JSON.stringify(lang)}.`);
+					}
 				}
 				return { kind: 'codeBlock', lang, value: text(c, node.value, pos, 'code block value'), ...pos };
 			}
