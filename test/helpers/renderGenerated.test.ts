@@ -25,6 +25,12 @@ afterAll(() => {
 	for (const folder of made) rmSync(folder, { recursive: true, force: true });
 });
 
+describe('before any render', () => {
+	it('has no render folders', () => {
+		expect(renderFolders()).toEqual([]);
+	});
+});
+
 describe('TMP_ROOT', () => {
 	it('is the gitignored test/.tmp folder', () => {
 		const here = dirname(fileURLToPath(import.meta.url));
@@ -71,6 +77,10 @@ describe('fixture', () => {
 		await expect(fixture('Warns', fresh('<script>\n\tlet { children } = $props();\n</script>\n\n<img src="x" />\n'))).rejects.toThrow(
 			/^Fixture Warns compiled with warnings: a11y_missing_attribute$/
 		);
+		const two = '<script>\n\tlet { children } = $props();\n</script>\n\n<img src="x" />\n<img src="y" />\n';
+		await expect(fixture('Warns', fresh(two))).rejects.toThrow(
+			/^Fixture Warns compiled with warnings: a11y_missing_attribute, a11y_missing_attribute$/
+		);
 	});
 
 	it('rejects a component that does not compile in runes mode', async () => {
@@ -109,6 +119,13 @@ describe('renderGenerated', () => {
 	it('reports compile warnings of a generated document instead of failing', async () => {
 		const [result] = await renderGenerated(['<svelte:options runes={true} />\n<img src="x" />\n']);
 		expect(result?.warnings).toEqual(['a11y_missing_attribute']);
+	});
+
+	it('cleans up without failing when a folder is already gone', async () => {
+		await renderGenerated(['<p>a</p>']);
+		rmSync(renderFolders()[0] as string, { recursive: true });
+		await expect(cleanupRenders()).resolves.toBeUndefined();
+		expect(renderFolders()).toEqual([]);
 	});
 
 	it('uses one folder per call', async () => {

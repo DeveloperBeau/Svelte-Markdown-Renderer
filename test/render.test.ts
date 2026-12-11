@@ -402,6 +402,14 @@ describe('renderSvelte: post components', () => {
 		expect(imports(out)).toEqual(['\timport Smr__c_Note from "./Note.svelte";']);
 	});
 
+	it('rejects a mapped export name that is not an identifier, naming the components entry', () => {
+		const components = new Map([['Note', { from: './lib.js', export: '1x' }]]);
+		expect(thrown(() => md('<Note />', { components }))).toMatchObject({
+			file: '<options>',
+			message: 'Expected the export name for components.Note to match /^[A-Za-z_$][\\w$]*$/, but found "1x".'
+		});
+	});
+
 	it('renders an alias with its named export (Components)', () => {
 		const out = md('<Note />', { components: new Map([['Note', { from: './lib.js', export: 'Callout' }]]) });
 		expect(imports(out)).toEqual(['\timport { Callout as Smr__c_Note } from "./lib.js";']);
@@ -446,7 +454,8 @@ describe('renderSvelte: post components', () => {
 			message: 'Expected "nope" to be imported in the <script>.'
 		});
 		const ok: PropValue = { kind: 'identifier', name: 'yes', ...at };
-		expect(markup(nodes([component('Note', [['a', ok]])], { components: NOTE }, [local]))).toBe(
+		const other: ScriptImport = { local: 'other', imported: 'default', from: './o.js' };
+		expect(markup(nodes([component('Note', [['a', ok]])], { components: NOTE }, [other, local]))).toBe(
 			'<div><Smr__c_Note a={yes} /></div>\n'
 		);
 	});

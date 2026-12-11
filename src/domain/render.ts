@@ -42,15 +42,17 @@ function tag(name: string, attributes: Attributes, inner: string | null): string
 	return inner === null ? `<${name}${list} />` : `<${name}${list}>${inner}</${name}>`;
 }
 
-/** Records the import of `local` (once) and returns it. `what` names the option, for the error message. */
+/** Records the import of `local` and returns it. `what` names the option, for the error message. */
 function use(c: Context, local: string, from: string, exported: string | undefined, what: string): string {
-	if (!c.used.has(local)) {
-		if (exported !== undefined && !PROP.test(exported)) {
+	let binding = local;
+	if (exported !== undefined) {
+		if (!PROP.test(exported)) {
 			failOptions(`Expected the export name for ${what} to match ${PROP}, but found ${JSON.stringify(exported)}.`);
 		}
-		const binding = exported === undefined ? local : `{ ${exported} as ${local} }`;
-		c.used.set(local, `import ${binding} from ${json(c, from)};`);
+		binding = `{ ${exported} as ${local} }`;
 	}
+	// Setting it again on a later use writes the same line, so each local is imported once.
+	c.used.set(local, `import ${binding} from ${json(c, from)};`);
 	return local;
 }
 
@@ -178,10 +180,8 @@ function block(c: Context, node: Block): string {
 			return element(c, 'quote', null, [], [], layoutNodes(c, node.children));
 		case 'codeBlock': {
 			const code = text(c, node.value);
-			if ('component' in c.options.elements.codeBlock) {
-				return element(c, 'codeBlock', null, [], [['lang', json(c, node.lang)]], code);
-			}
-			return element(c, 'codeBlock', null, [], [], `<code>${code}</code>`);
+			const inner = 'component' in c.options.elements.codeBlock ? code : `<code>${code}</code>`;
+			return element(c, 'codeBlock', null, [], [['lang', json(c, node.lang)]], inner);
 		}
 		case 'rule':
 			return element(c, 'rule', null, [], [], null);

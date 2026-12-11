@@ -8,8 +8,8 @@ import { collapse } from '../fuzz/generate.js';
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
 
-/** Elements read as one block each. `pre` keeps its text exactly; the rest collapse whitespace. */
-const BLOCKS = new Set(['p', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'dt', 'dd', 'blockquote', 'pre']);
+/** Elements read as one block each, with whitespace collapsed. `pre` is a block too, read exactly. */
+const BLOCKS = new Set(['p', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'dt', 'dd', 'blockquote']);
 /** The attribute test fixture components put on their root, so the root reads as a block. */
 const COMPONENT_ROOT = 'data-block';
 

@@ -15,19 +15,20 @@ const SCHEME_END = /[:/?#]/;
 const TAB_OR_NEWLINE = /[\t\n\r]/g;
 
 /**
- * The lowercased scheme of `url`, or `null` for a relative URL. Normalised the WHATWG way first: leading and
- * trailing C0 controls and spaces are stripped, and tab, CR and LF are removed everywhere. The scheme is whatever
- * comes before a ":" that precedes any "/", "?" or "#", so a scheme holding any other control or a space is kept
- * as written and never matches an allowed one.
+ * The lowercased scheme of `url`, or `null` for a relative URL. Normalised the WHATWG way first: leading C0
+ * controls and spaces are stripped, and tab, CR and LF are removed everywhere. (Trailing ones are stripped too by
+ * the WHATWG rules, but they always come after any scheme, so they can not change it.) The scheme is whatever comes
+ * before a ":" that precedes any "/", "?" or "#", so a scheme holding any other control or a space is kept as
+ * written and never matches an allowed one.
  */
 export function urlScheme(url: string): string | null {
 	let start = 0;
-	let end = url.length;
-	while (start < end && url.charCodeAt(start) <= 0x20) start++;
-	while (end > start && url.charCodeAt(end - 1) <= 0x20) end--;
-	const normal = url.slice(start, end).replace(TAB_OR_NEWLINE, '');
+	// Past the end, charCodeAt gives NaN, which ends the loop.
+	while (url.charCodeAt(start) <= 0x20) start++;
+	const normal = url.slice(start).replace(TAB_OR_NEWLINE, '');
+	// With no match, search gives -1 and charAt(-1) gives "", so both cases fall through to null.
 	const stop = normal.search(SCHEME_END);
-	if (stop === -1 || normal.charAt(stop) !== ':') return null;
+	if (normal.charAt(stop) !== ':') return null;
 	return normal.slice(0, stop).toLowerCase();
 }
 
