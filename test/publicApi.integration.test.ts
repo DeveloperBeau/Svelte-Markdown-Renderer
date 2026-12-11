@@ -81,9 +81,9 @@ describe('dist entry points', () => {
 		expect(keys.sort()).toEqual([...(ENTRIES[entry] as string[])].sort());
 	});
 
-	it('packs only dist, the licence, the readme and package.json', async () => {
+	it('packs only dist, the changelog, the licence, the readme and package.json', async () => {
 		const files = await readdir(join(installed, 'node_modules', NAME));
-		expect(files.sort()).toEqual(['LICENSE', 'README.md', 'dist', 'package.json']);
+		expect(files.sort()).toEqual(['CHANGELOG.md', 'LICENSE', 'README.md', 'dist', 'package.json']);
 	});
 });
 
