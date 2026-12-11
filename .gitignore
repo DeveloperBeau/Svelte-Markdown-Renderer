@@ -4,3 +4,4 @@ coverage/
 reports/
 test/.tmp/
 .superpowers/
+.stryker-tmp/
