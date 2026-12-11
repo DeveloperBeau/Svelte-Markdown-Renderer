@@ -420,7 +420,7 @@ describe('RENDER_INJECTIONS', () => {
 			'javascript: link',
 			'mixed-case vbscript: link',
 			'data: image',
-			'mailto: image',
+			'file: image',
 			'image inside a link',
 			'unsafe link in a list',
 			'unsafe link in a heading',
@@ -428,9 +428,7 @@ describe('RENDER_INJECTIONS', () => {
 			'unsafe link in component children',
 			'javascript: href prop',
 			'data: src prop',
-			'mailto: src prop',
-			'number href prop',
-			'boolean src prop'
+			'vbscript: src prop'
 		]);
 	});
 

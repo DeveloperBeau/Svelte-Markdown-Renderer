@@ -533,18 +533,19 @@ describe('renderSvelte: URLs (Review Focus 3)', () => {
 		expect(thrown(() => md('a', {}, [rule]))).toMatchObject({ file: FILE, ...AT });
 	});
 
-	it.each([
-		['identifier', { kind: 'identifier', name: 'x' }],
-		['number', { kind: 'number', value: 1 }],
-		['boolean', { kind: 'boolean', value: true }]
-	] as const)('rejects an href or src prop that is a %s, at the value', (_, value) => {
+	it('rejects an identifier href or src prop at the value, and renders numbers and booleans', () => {
 		const local: ScriptImport = { local: 'x', imported: 'default', from: './x.js' };
 		for (const name of ['href', 'src']) {
-			const prop = { ...value, ...AT } as PropValue;
+			const prop: PropValue = { kind: 'identifier', name: 'x', ...AT };
 			expect(thrown(() => nodes([component('Note', [[name, prop]])], { components: NOTE }, [local]))).toMatchObject({
 				...AT,
-				message: `Expected a string for "${name}": a URL prop is checked when the post is compiled.`
+				message: `Expected a string for "${name}": a URL prop can not be checked when it is an identifier.`
 			});
+			const number: PropValue = { kind: 'number', value: 1, ...AT };
+			const boolean: PropValue = { kind: 'boolean', value: true, ...AT };
+			expect(markup(nodes([component('Note', [[name, number]]), component('Note', [[name, boolean]])], { components: NOTE }))).toBe(
+				`<div><Smr__c_Note ${name}={1} />\n<Smr__c_Note ${name}={true} /></div>\n`
+			);
 		}
 	});
 

@@ -138,8 +138,10 @@ function propValue(c: Context, at: Pos, name: string, value: PropValue): string 
 	}
 	const schemes = URL_PROPS.get(name);
 	if (schemes !== undefined) {
-		if (value.kind !== 'string') fail(c, value, `Expected a string for "${name}": a URL prop is checked when the post is compiled.`);
-		checkUrl(value.value, c.options.allowedSchemes[schemes], c.file, value.line, value.column);
+		if (value.kind === 'identifier') {
+			fail(c, value, `Expected a string for "${name}": a URL prop can not be checked when it is an identifier.`);
+		}
+		if (value.kind === 'string') checkUrl(value.value, c.options.allowedSchemes[schemes], c.file, value.line, value.column);
 	}
 	if (value.kind !== 'identifier') return json(c, value.value);
 	if (!c.imports.some((binding) => binding.local === value.name)) {
