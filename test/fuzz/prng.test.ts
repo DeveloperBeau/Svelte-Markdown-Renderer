@@ -55,9 +55,31 @@ describe('fuzzSeeds and fuzzIterations', () => {
 	});
 
 	it('reads the process environment by default', () => {
-		const fixedOnly = process.env.FUZZ_FIXED_ONLY === '1';
-		expect(fuzzSeeds()).toHaveLength(FIXED_SEEDS.length + (fixedOnly ? 0 : 1));
-		expect(fuzzIterations()).toBe(fixedOnly ? 50 : 200);
+		const saved = process.env.FUZZ_FIXED_ONLY;
+		try {
+			process.env.FUZZ_FIXED_ONLY = '1';
+			expect(fuzzSeeds()).toEqual([...FIXED_SEEDS]);
+			expect(fuzzIterations()).toBe(50);
+			process.env.FUZZ_FIXED_ONLY = '0';
+			expect(fuzzSeeds()).toHaveLength(FIXED_SEEDS.length + 1);
+			expect(fuzzIterations()).toBe(200);
+			delete process.env.FUZZ_FIXED_ONLY;
+			expect(fuzzSeeds()).toHaveLength(FIXED_SEEDS.length + 1);
+			expect(fuzzIterations()).toBe(200);
+		} finally {
+			if (saved === undefined) delete process.env.FUZZ_FIXED_ONLY;
+			else process.env.FUZZ_FIXED_ONLY = saved;
+		}
+	});
+
+	it('uses Math.random by default for the extra seed', () => {
+		const original = Math.random;
+		Math.random = () => 0.25;
+		try {
+			expect(fuzzSeeds({}).at(-1)).toBe(2 ** 30);
+		} finally {
+			Math.random = original;
+		}
 	});
 
 	it('draws a random seed in the 32-bit range', () => {
