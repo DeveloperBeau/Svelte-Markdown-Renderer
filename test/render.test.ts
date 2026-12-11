@@ -298,6 +298,35 @@ describe('renderSvelte: element components', () => {
 		});
 	});
 
+	it('rejects a missing element target or a non-string from, as an options error', () => {
+		const missing = { ...DEFAULT_ELEMENTS } as Partial<Record<ElementKind, ElementTarget>>;
+		delete missing.strong;
+		expect(thrown(() => md('a **b**', { elements: missing as Record<ElementKind, ElementTarget> }))).toMatchObject({
+			file: '<options>',
+			line: 1,
+			column: 1,
+			message: 'Expected elements.strong to be a { tag } or { component, from } target, but found undefined.'
+		});
+		const nulled = { ...DEFAULT_ELEMENTS, paragraph: null } as unknown as Record<ElementKind, ElementTarget>;
+		expect(thrown(() => md('a', { elements: nulled }))).toMatchObject({
+			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found null.'
+		});
+		const none = undefined as unknown as Record<ElementKind, ElementTarget>;
+		expect(thrown(() => md('a', { elements: none }))).toMatchObject({
+			file: '<options>',
+			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found undefined.'
+		});
+		const fromless = elements({ paragraph: { component: 'P', from: 3 } as unknown as ElementTarget });
+		expect(thrown(() => md('a', { elements: fromless }))).toMatchObject({
+			file: '<options>',
+			message: 'Expected elements.paragraph.from to be a string, but found number.'
+		});
+		const text_ = elements({ paragraph: 'p' as unknown as ElementTarget });
+		expect(thrown(() => md('a', { elements: text_ }))).toMatchObject({
+			message: 'Expected elements.paragraph to be a { tag } or { component, from } target, but found p.'
+		});
+	});
+
 	it('imports only the element components that are used', () => {
 		const out = md('a', { elements: all });
 		expect(imports(out)).toEqual(['\timport Smr__body from "./body.js";', '\timport Smr__paragraph from "./paragraph.js";']);
@@ -491,6 +520,32 @@ describe('renderSvelte: collisions', () => {
 		});
 	});
 
+	it('reports a reserved import at its first use: a component or an identifier prop, at any depth', () => {
+		const local: ScriptImport = { local: 'Smr__X', imported: 'default', from: './x.js' };
+		const at = (line: number) => ({ line, column: 2 });
+		const tagged: Block = { ...component('Smr__X'), ...at(4) };
+		const ident: PropValue = { kind: 'identifier', name: 'Smr__X', ...at(6) };
+		const other: Block = { ...component('Note', [['a', str('x')], ['b', { kind: 'identifier', name: 'y', ...at(9) }]]), ...at(8) };
+		const user: Block = { ...component('Note', [['a', ident]]), ...at(5) };
+		const group = (children: LayoutNode[]): LayoutNode => ({ kind: 'group', element: 'div', children, ...at(7) });
+		const quote = (children: Block[]): LayoutNode => ({ kind: 'quote', children, ...at(7) });
+		const lead: LayoutNode = { kind: 'lead', block: paragraph([text('a')]) as Block & { kind: 'paragraph' }, ...at(3) };
+		const cases: [LayoutNode[], number][] = [
+			[[paragraph([text('a')]), tagged], 4],
+			[[lead, other, user], 6],
+			[[group([other]), group([paragraph([text('a')]), group([tagged])])], 4],
+			[[quote([other, user])], 6],
+			[[lead, other], 1]
+		];
+		for (const [list, line] of cases) {
+			expect(thrown(() => nodes(list, {}, [local]))).toMatchObject({
+				line,
+				column: line === 1 ? 1 : 2,
+				message: 'Expected no import named "Smr__X": the Smr__ prefix is reserved for generated code.'
+			});
+		}
+	});
+
 	it('throws for a post import whose local starts with Smr__', () => {
 		const local: ScriptImport = { local: 'Smr__paragraph', imported: 'default', from: './p.js' };
 		expect(thrown(() => nodes([paragraph([text('a')])], {}, [local]))).toMatchObject({
@@ -558,12 +613,45 @@ describe('renderSvelte: URLs (Review Focus 3)', () => {
 		}
 	});
 
+	it('rejects a non-string URL in a hand-built link, image or URL prop, at its position', () => {
+		const bad = [1, null, undefined, { toString: () => '/x' }];
+		for (const value of bad) {
+			const message = `Expected a string URL, but found ${typeof value}.`;
+			const linkNode = { kind: 'link', href: value, children: [text('a')], ...AT } as unknown as Inline;
+			const imageNode = { kind: 'image', src: value, alt: 'a', ...AT } as unknown as Inline;
+			expect(thrown(() => nodes([paragraph([linkNode])]))).toMatchObject({ file: FILE, ...AT, message });
+			expect(thrown(() => nodes([paragraph([imageNode])]))).toMatchObject({ file: FILE, ...AT, message });
+			for (const name of ['href', 'src']) {
+				const prop = { kind: 'string', value, ...AT } as unknown as PropValue;
+				expect(thrown(() => nodes([component('Note', [[name, prop]])], { components: NOTE }))).toMatchObject({ ...AT, message });
+			}
+		}
+	});
+
 	it('round-trips a URL holding ", { and }', async () => {
 		const url = '/p?a="1"&b={2}}';
 		const source = md(`[a](${url}) ![b](${url})`);
 		const [result] = await rendered(source);
 		expect(attributes(result?.body as string, 'href')).toEqual([url]);
 		expect(attributes(result?.body as string, 'src')).toEqual([url]);
+	});
+});
+
+describe('renderSvelte: every allowed tag compiles', () => {
+	it('compiles every (kind, allowed tag) pair and every group element with zero warnings', async () => {
+		const source = '## h\n\nlead **b** *c* `d` [e](/f) ![g](/h)\n\ntext\n\n- i\n\n> j\n\n```\nk\n```\n\n---';
+		const sources: string[] = [];
+		for (const kind of Object.keys(DEFAULT_ELEMENTS) as ElementKind[]) {
+			for (const tag of allowedTags(kind) ?? []) {
+				sources.push(md(source, { elements: elements({ [kind]: { tag } }) }, [leadParagraph(), wrapSections({ level: 2 })]));
+			}
+		}
+		for (const element of GROUP_ELEMENTS) {
+			sources.push(md(source, {}, [leadParagraph(), wrapSections({ level: 2, element })]));
+		}
+		// Five block kinds take their own tag or a group element (body's own div is one), seven kinds one tag each.
+		expect(sources).toHaveLength(5 * (GROUP_ELEMENTS.size + 1) - 1 + 7 + GROUP_ELEMENTS.size);
+		await rendered(...sources);
 	});
 });
 

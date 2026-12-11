@@ -18,7 +18,7 @@ import {
 import { parseMarkdown } from '../src/domain/parse.js';
 
 const ALLOWED =
-	'section, article, aside, div, header, footer, main, nav, figure, figcaption, details, summary, address, hgroup, search';
+	'section, article, aside, div, header, footer, main, nav, figure, details, address, hgroup, search';
 const IMPORTS: ScriptImport[] = [{ local: 'Icon', imported: 'default', from: './Icon.svelte' }];
 const LIMITS: LayoutLimits = { headingLevels: { min: 2, max: 3 }, imports: IMPORTS };
 const website = (): LayoutRule[] => [leadParagraph(), wrapSections({ level: 2, breakOn: ['Takeaway'] })];
@@ -569,6 +569,11 @@ describe('wrapSections: shallower headings', () => {
 describe('applyLayout: group elements', () => {
 	it('exports the allowlist', () => {
 		expect([...GROUP_ELEMENTS].join(', ')).toBe(ALLOWED);
+	});
+
+	it.each(['figcaption', 'summary'])('rejects %s, which needs a particular parent', (element) => {
+		const node = { kind: 'group', element, children: [para()], line: 2, column: 3 };
+		expect(one(node)).toEqual([2, 3, `layout rule 0: Expected a group element from ${ALLOWED}, but found "${element}".`]);
 	});
 
 	it.each([...GROUP_ELEMENTS])('accepts the group element %s', (element) => {

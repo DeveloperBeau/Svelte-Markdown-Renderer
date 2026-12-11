@@ -52,6 +52,16 @@ describe('isSafeUrl (Review Focus 3)', () => {
 		}
 	});
 
+	it('rejects a URL starting with "//" or holding a backslash, after normalising', () => {
+		for (const url of ['\\\\evil.com', '//evil.com', '/\\evil.com', 'https:\\\\x', ' //x', '\t//x', '/\t/x', '\x01//x', 'a\\b', 'https://x/a\\b']) {
+			expect(isSafeUrl(url, LINK), JSON.stringify(url)).toBe(false);
+			expect(isSafeUrl(url, IMAGE), JSON.stringify(url)).toBe(false);
+		}
+		expect(isSafeUrl('/x//y', LINK)).toBe(true);
+		expect(isSafeUrl('./x', LINK)).toBe(true);
+		expect(isSafeUrl('https://x', LINK)).toBe(true);
+	});
+
 	it('allows mailto for links only', () => {
 		expect(isSafeUrl('mailto:a@b.c', LINK)).toBe(true);
 		expect(isSafeUrl('mailto:a@b.c', IMAGE)).toBe(false);
@@ -88,17 +98,18 @@ describe('checkUrl', () => {
 			file: 'f.md',
 			line: 3,
 			column: 4,
-			message: 'Expected a relative URL or one with the scheme http, https or mailto, but found "javascript:x".'
+			message:
+				'Expected a relative URL or one with the scheme http, https or mailto, with no "\\" and not starting with "//", but found "javascript:x".'
 		});
 	});
 
 	it('words the message for one scheme and for none', () => {
 		expect(() => checkUrl('x:y', ['https'], 'f.md', 1, 1)).toThrow(
-			'Expected a relative URL or one with the scheme https, but found "x:y".'
+			'Expected a relative URL or one with the scheme https, with no "\\" and not starting with "//", but found "x:y".'
 		);
-		expect(() => checkUrl('x:y', [], 'f.md', 1, 1)).toThrow('Expected a relative URL, but found "x:y".');
+		expect(() => checkUrl('x:y', [], 'f.md', 1, 1)).toThrow('Expected a relative URL, with no "\\" and not starting with "//", but found "x:y".');
 		expect(() => checkUrl('x:y', ['a', 'b'], 'f.md', 1, 1)).toThrow(
-			'Expected a relative URL or one with the scheme a or b, but found "x:y".'
+			'Expected a relative URL or one with the scheme a or b, with no "\\" and not starting with "//", but found "x:y".'
 		);
 	});
 });

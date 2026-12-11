@@ -42,6 +42,24 @@ describe('blockTexts: each block kind', () => {
 	});
 });
 
+describe('blockTexts: extra tags', () => {
+	const html = '<div><section> a  b </section><figure> c  d </figure><aside><p>e</p></aside></div>';
+
+	it('reads no extra tags by default', () => {
+		expect(blockTexts(html)).toEqual(['e']);
+	});
+
+	it('reads extra block tags collapsed and extra exact tags as written, outermost only', () => {
+		expect(blockTexts(html, { blocks: ['section', 'aside'], exact: ['figure'] })).toEqual(['a b', ' c  d ', 'e']);
+		expect(blockTexts(html, { blocks: ['div'] })).toEqual(['a b c d e']);
+		expect(blockTexts(html, { exact: ['figure'] })).toEqual([' c  d ', 'e']);
+	});
+
+	it('still reads pre exactly when other exact tags are given', () => {
+		expect(blockTexts('<pre> a  b </pre><nav> c </nav>', { exact: ['nav'] })).toEqual([' a  b ', ' c ']);
+	});
+});
+
 describe('blockTexts: entities', () => {
 	it('decodes named and numeric entities', () => {
 		expect(blockTexts('<p>&lt;div&gt; &amp;copy; &copy; &#123;x&#x7D; &quot;</p>')).toEqual(['<div> &copy; © {x} "']);

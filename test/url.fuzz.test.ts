@@ -24,10 +24,8 @@ const NOISE = [...Array.from({ length: 0x20 }, (_, code) => String.fromCharCode(
 const STRIPPED = ['\t', '\n', '\r'];
 const SEGMENT = 'abcXYZ019._~-%';
 const AT = { line: 4, column: 7 };
-/** The schemes the generated documents need: they use `mailto` images. */
-const SCHEMES = { link: DEFAULT_SCHEMES.link, image: [...DEFAULT_SCHEMES.image, 'mailto'] };
 const COMPONENTS = new Map(['Note', 'Callout2', 'A_b'].map((name) => [name, { from: `./${name}.svelte` }]));
-const OPTIONS: RenderOptions = { elements: DEFAULT_ELEMENTS, components: COMPONENTS, allowedSchemes: SCHEMES, metadata: {} };
+const OPTIONS: RenderOptions = { elements: DEFAULT_ELEMENTS, components: COMPONENTS, allowedSchemes: DEFAULT_SCHEMES, metadata: {} };
 
 function randomCase(next: Random, value: string): string {
 	return [...value].map((ch) => (oneIn(next, 2) ? ch.toUpperCase() : ch)).join('');
@@ -49,13 +47,14 @@ function unsafeUrl(next: Random): string {
 	return scheme + tail;
 }
 
+/** One to four path characters, never empty, so a "/" start is never followed by another "/". */
 function segment(next: Random): string {
-	return some(next, 0, 4, () => pick(next, [...SEGMENT])).join('');
+	return some(next, 1, 4, () => pick(next, [...SEGMENT])).join('');
 }
 
 /** A relative URL: no ":" before the first "/", "?" or "#". */
 function relativeUrl(next: Random): string {
-	const start = pick(next, ['/', './', '../', '#', '?', '//', '']);
+	const start = pick(next, ['/', './', '../', '#', '?', '']);
 	const rest = some(next, 0, 3, () => segment(next) + pick(next, ['/', '?', '#', ':', '='])).join('');
 	return start === '' ? `${segment(next)}${pick(next, ['/', '?', '#'])}${rest}` : start + rest;
 }
@@ -66,6 +65,20 @@ function allowedUrl(next: Random, schemes: readonly string[]): string {
 	for (let k = between(next, 0, 2); k > 0; k--) url = insert(url, int(next, url.length + 1), pick(next, STRIPPED));
 	const edge = () => some(next, 0, 2, () => pick(next, NOISE)).join('');
 	return edge() + url + edge();
+}
+
+/** Tab, CR or LF put anywhere, and C0 controls or spaces in front: all removed by normalising. */
+function noisy(next: Random, url: string): string {
+	let out = url;
+	for (let k = between(next, 0, 2); k > 0; k--) out = insert(out, int(next, out.length + 1), pick(next, STRIPPED));
+	return some(next, 0, 2, () => pick(next, NOISE)).join('') + out;
+}
+
+/** A URL reaching another host: a leading "//", or a backslash anywhere in a relative or allowed URL. */
+function offHostUrl(next: Random): string {
+	if (oneIn(next, 2)) return noisy(next, `//${segment(next)}${pick(next, ['', '/a', '?q'])}`);
+	const base = oneIn(next, 2) ? relativeUrl(next) : allowedUrl(next, DEFAULT_SCHEMES.link).trim();
+	return noisy(next, insert(base, int(next, base.length + 1), '\\'));
 }
 
 /** The link, image, href prop and src prop that carry `url`, each as hand-built nodes at `AT`. */
@@ -107,6 +120,21 @@ describe('url fuzz: unsafe schemes are always rejected (false negative)', () => 
 					}
 					expect(error, `${what} ${JSON.stringify(url)}`).toBeInstanceOf(MarkdownError);
 					expect(error).toMatchObject({ file: 'f.md', ...AT });
+				}
+			});
+		});
+	}
+});
+
+describe('url fuzz: a leading "//" or any backslash is always rejected (false negative)', () => {
+	for (const seed of fuzzSeeds()) {
+		it(`seed ${seed}`, () => {
+			runSeeded(seed, fuzzIterations(), (next) => {
+				const url = offHostUrl(next);
+				expect(isSafeUrl(url, DEFAULT_SCHEMES.link), JSON.stringify(url)).toBe(false);
+				expect(isSafeUrl(url, DEFAULT_SCHEMES.image), JSON.stringify(url)).toBe(false);
+				for (const { what, nodes } of carriers(url)) {
+					expect(() => render(nodes), `${what} ${JSON.stringify(url)}`).toThrow(MarkdownError);
 				}
 			});
 		});

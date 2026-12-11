@@ -29,29 +29,36 @@ function textOf(node: Node): string {
 	return node.childNodes.map(textOf).join('');
 }
 
-function collect(node: Node, out: string[]): void {
+/** Tags read as extra blocks: `blocks` with whitespace collapsed, `exact` kept as written (like `pre`). */
+export type BlockTags = { blocks?: readonly string[]; exact?: readonly string[] };
+
+type Sets = { blocks: ReadonlySet<string>; exact: ReadonlySet<string> };
+
+function collect(node: Node, sets: Sets, out: string[]): void {
 	if (!isElement(node)) return;
-	if (node.tagName === 'pre') {
+	if (sets.exact.has(node.tagName)) {
 		out.push(textOf(node));
-	} else if (BLOCKS.has(node.tagName) || attribute(node, COMPONENT_ROOT) !== undefined) {
+	} else if (sets.blocks.has(node.tagName) || attribute(node, COMPONENT_ROOT) !== undefined) {
 		out.push(collapse(textOf(node)));
 	} else {
-		for (const child of node.childNodes) collect(child, out);
+		for (const child of node.childNodes) collect(child, sets, out);
 	}
 }
 
 /**
  * The text of each outermost block in `html`, in document order: `p`, `h2` to `h6`, `li`, `dt`, `dd`,
- * `blockquote`, `pre` and any element marked `data-block`. Entities are decoded, image alt text counts as text,
- * and whitespace collapses to one space per block, except in `pre`. Throws on any HTML parse error.
+ * `blockquote`, `pre`, any element marked `data-block`, and the tags in `extra`. Entities are decoded, image alt
+ * text counts as text, and whitespace collapses to one space per block, except in `pre` and `extra.exact` tags.
+ * Throws on any HTML parse error.
  */
-export function blockTexts(html: string): string[] {
+export function blockTexts(html: string, extra: BlockTags = {}): string[] {
 	const fragment = parseFragment(html, {
 		onParseError(error: ParserError) {
 			throw new Error(`Malformed HTML at ${error.startLine}:${error.startCol}: ${error.code}`);
 		}
 	});
+	const sets: Sets = { blocks: new Set([...BLOCKS, ...(extra.blocks ?? [])]), exact: new Set(['pre', ...(extra.exact ?? [])]) };
 	const out: string[] = [];
-	for (const child of fragment.childNodes) collect(child, out);
+	for (const child of fragment.childNodes) collect(child, sets, out);
 	return out;
 }

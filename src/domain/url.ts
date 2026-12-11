@@ -15,26 +15,38 @@ const SCHEME_END = /[:/?#]/;
 const TAB_OR_NEWLINE = /[\t\n\r]/g;
 
 /**
- * The lowercased scheme of `url`, or `null` for a relative URL. Normalised the WHATWG way first: leading C0
- * controls and spaces are stripped, and tab, CR and LF are removed everywhere. (Trailing ones are stripped too by
- * the WHATWG rules, but they always come after any scheme, so they can not change it.) The scheme is whatever comes
+ * `url` normalised the WHATWG way: leading C0 controls and spaces stripped, and tab, CR and LF removed everywhere.
+ * (Trailing ones are stripped too by the WHATWG rules, but they always come after any scheme or leading "//", so
+ * they can not change a check.)
+ */
+function normalise(url: string): string {
+	let start = 0;
+	// Past the end, charCodeAt gives NaN, which ends the loop.
+	while (url.charCodeAt(start) <= 0x20) start++;
+	return url.slice(start).replace(TAB_OR_NEWLINE, '');
+}
+
+/**
+ * The lowercased scheme of `url` after normalising, or `null` for a relative URL. The scheme is whatever comes
  * before a ":" that precedes any "/", "?" or "#", so a scheme holding any other control or a space is kept as
  * written and never matches an allowed one.
  */
 export function urlScheme(url: string): string | null {
-	let start = 0;
-	// Past the end, charCodeAt gives NaN, which ends the loop.
-	while (url.charCodeAt(start) <= 0x20) start++;
-	const normal = url.slice(start).replace(TAB_OR_NEWLINE, '');
+	const normal = normalise(url);
 	// With no match, search gives -1 and charAt(-1) gives "", so both cases fall through to null.
 	const stop = normal.search(SCHEME_END);
 	if (normal.charAt(stop) !== ':') return null;
 	return normal.slice(0, stop).toLowerCase();
 }
 
-/** True for a relative URL or one whose scheme is in `allowed` (lowercase names, without ":"). */
+/**
+ * True for a relative URL or one whose scheme is in `allowed` (lowercase names, without ":"). After normalising, a
+ * URL starting with "//" (another host) or holding a backslash anywhere (which browsers read as "/") is never safe.
+ */
 export function isSafeUrl(url: string, allowed: readonly string[]): boolean {
-	const scheme = urlScheme(url);
+	const normal = normalise(url);
+	if (normal.startsWith('//') || normal.includes('\\')) return false;
+	const scheme = urlScheme(normal);
 	return scheme === null || allowed.includes(scheme);
 }
 
@@ -48,6 +60,11 @@ function schemeList(allowed: readonly string[]): string {
 /** Throws a `MarkdownError` at the given position unless `isSafeUrl(url, allowed)`. */
 export function checkUrl(url: string, allowed: readonly string[], file: string, line: number, column: number): void {
 	if (!isSafeUrl(url, allowed)) {
-		throw new MarkdownError(file, line, column, `Expected a relative URL${schemeList(allowed)}, but found ${JSON.stringify(url)}.`);
+		throw new MarkdownError(
+			file,
+			line,
+			column,
+			`Expected a relative URL${schemeList(allowed)}, with no "\\" and not starting with "//", but found ${JSON.stringify(url)}.`
+		);
 	}
 }

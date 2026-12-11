@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Block, Inline } from '../../src/entities/tree.js';
 import { parseMarkdown } from '../../src/domain/parse.js';
+import { DEFAULT_SCHEMES, isSafeUrl } from '../../src/domain/url.js';
 import { blockText, collapse, inlineText, validDocument, withInjection } from './generate.js';
 import { INJECTIONS, RENDER_INJECTIONS, UNSAFE_URLS, wrap } from './injections.js';
 import { FIXED_SEEDS, prng, type Random } from './prng.js';
@@ -254,6 +255,32 @@ describe('validDocument', () => {
 	});
 });
 
+describe('validDocument URLs', () => {
+	/** Every link href, image src and string href prop in the model, as [kind, url] pairs (props count as links). */
+	function urls(value: unknown): [string, string][] {
+		if (Array.isArray(value)) return value.flatMap(urls);
+		if (typeof value !== 'object' || value === null) return [];
+		const node = value as Record<string, unknown>;
+		const props = node.kind === 'component' ? (node.props as [string, { kind: string; value: unknown }][]) : [];
+		const own: [string, string][] = [
+			...(node.kind === 'link' ? [['link', node.href as string] as [string, string]] : []),
+			...(node.kind === 'image' ? [['image', node.src as string] as [string, string]] : []),
+			...props.filter(([name, value]) => name === 'href' && value.kind === 'string').map(([, value]): [string, string] => ['link', value.value as string])
+		];
+		return [...own, ...Object.values(node).flatMap(urls)];
+	}
+
+	it('uses only URLs the renderer accepts with the default schemes', () => {
+		const found = documents().flatMap((doc) => urls(doc.model.blocks));
+		expect(new Set(found.map(([kind]) => kind))).toEqual(new Set(['link', 'image']));
+		for (const [kind, url] of found) {
+			expect(isSafeUrl(url, kind === 'link' ? DEFAULT_SCHEMES.link : DEFAULT_SCHEMES.image), `${kind} ${url}`).toBe(true);
+		}
+		expect(found.some(([kind, url]) => kind === 'link' && url.startsWith('mailto:'))).toBe(true);
+		expect(found.some(([kind, url]) => kind === 'link' && url === '</script>')).toBe(true);
+	});
+});
+
 describe('validDocument sources', () => {
 	it('match hand-written sources for three seeds', () => {
 		const sources = [1, 2, 3].flatMap((seed) => {
@@ -261,12 +288,12 @@ describe('validDocument sources', () => {
 			return [validDocument(next).source, validDocument(next).source];
 		});
 		expect(sources).toEqual([
-			"\uFEFF>[a|b *} {x} café* x1](mailto:a@b.c)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-			"\uFEFF<style>\n\tp { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](f(a(b)))\n> \\[\n>\n>[&copy; #tag #tag](/p?q=1#h)",
-			"[} **Beta \\[ **1 < 2** a_b** {x}](f(a(b)))\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](x\\*y) a|b tab\there*\r\n> **} a_b *#tag ![](https://en.wikipedia.org/wiki/A_(b)) #tag* &copy;**\r\n \t\r\n<style>\r\n\tp { color: red; }\r\n</style>",
-			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](x\\*y)\r\n\r\n---",
-			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](mailto:a@b.c) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x\\*y) a_b* #tag](x\\*y)",
-			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](mailto:a@b.c) ![logo *b*](./rel)\n>\n> [a|b {x} \\\\ a|b](x\\*y) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\_ 1 < 2](x\\*y)\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\_ *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
+			"\uFEFF>[a|b *} {x} café* x1](x*y)\r\n>\t{x}\r\n>\r\n> {x}\r\n \t\r\n<style>\r\n\t:global(p) { color: red; }\r\n</style>",
+			"\uFEFF<style>\n\t:global(p) { color: red; }\n</style>\n \t\n---\n \t\n<Note kind={1} level\n\topen={true}>\n*a|b `<div> *a* {y} \\` !*\n\t*a_b **!** tab\there ☃*\n</Note>\n\n> [!](mailto:a@b.c)\n> \\[\n>\n>[&copy; #tag #tag](/p?q=1#h)",
+			"[} **Beta \\[ **1 < 2** a_b** {x}](mailto:a@b.c)\r\n\ttab\there Beta \\*\r\n\r\n>![logo *b*](https://x.dev/a)\r\n>\t![](https://x.dev/a)\r\n>\r\n> *Beta ![](https://en.wikipedia.org/wiki/A_(b)) a|b tab\there*\r\n> **} a_b *#tag ![](f(a(b))) #tag* &copy;**\r\n \t\r\n<style>\r\n\t:global(p) { color: red; }\r\n</style>",
+			"[!](/p?q=1#h)\r\n\t`<div> *a* {y} \\` ☃\r\n \t\r\n`` a`b `` \r\n**} \\* [alpha **a_b** `<div> *a* {y} \\` Beta](/p?q=1#h) a|b**\r\n\t*1 < 2* [!](https://en.wikipedia.org/wiki/A_(b))\r\n\r\n---",
+			"> ![](/p?q=1#h) \r\n> ![](https://x.dev/a) [} *☃ `<div> *a* {y} \\` ![x \\] y](x*y) alpha* *☃ **{x} {x} `x` alpha** ![x \\] y](x*y) a_b* #tag](https://en.wikipedia.org/wiki/A_(b))",
+			"\uFEFF>`<div> *a* {y} \\`\n>\t[} *a_b *a|b* &copy; tab\there* `<div> *a* {y} \\` ☃](x*y) ![logo *b*](./rel)\n>\n> [a|b {x} \\\\ a|b](https://en.wikipedia.org/wiki/A_(b)) *! [tab\there **☃ `` a`b `` 1 < 2** 1 < 2 &copy;](/p?q=1#h) *alpha {x} *alpha ☃ `<div> *a* {y} \\` x1* alpha* x1* [1 < 2 *#tag* \\_ 1 < 2](https://en.wikipedia.org/wiki/A_(b))\n\n\n<script lang=\"ts\">\nimport Icon from './Icon.svelte';\nimport { size as iconSize } from '$lib/sizes';\nimport * as data from '@scope/data/sub';\n</script>\n\n\n<Note\n\tkind={false} level={3.25} open=\"\\ &copy;\">Beta \\_ *a|b `x` `` a`b `` Beta*</Note>\n\n## &copy;"
 		]);
 	});
 
@@ -279,7 +306,7 @@ describe('validDocument sources', () => {
 			'](/p?q=1#h)',
 			'](./rel)',
 			'](mailto:a@b.c)',
-			'](x\\*y)',
+			'](x*y)',
 			'](https://en.wikipedia.org/wiki/A_(b))',
 			'](f(a(b)))',
 			'="plain"',

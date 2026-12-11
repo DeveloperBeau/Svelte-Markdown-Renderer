@@ -22,7 +22,8 @@ A `{ tag }` target is handled per kind:
 - `heading`, `list` and `group` ignore it. A heading always renders `h1` to `h6` from its level, a list `ul` or
   `ol`, and a group the element its layout rule chose.
 - `body`, `lead`, `paragraph`, `quote` and `codeBlock` take their default tag or one of the group elements
-  (`section`, `article`, `aside`, `div`, `header`, `footer`, `main`, `nav`, `figure`, `figcaption`, `details`,
-  `summary`, `address`, `hgroup`, `search`). A `codeBlock` tag wraps a `<code>`: `<pre><code>` by default.
+  (`section`, `article`, `aside`, `div`, `header`, `footer`, `main`, `nav`, `figure`, `details`, `address`,
+  `hgroup`, `search`). `figcaption` and `summary` are left out, since they need a `figure` or `details` parent.
+  A `codeBlock` tag wraps a `<code>`: `<pre><code>` by default.
 - Every other kind only takes its default tag.
 

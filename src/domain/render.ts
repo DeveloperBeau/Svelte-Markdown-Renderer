@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ElementKind, RenderOptions } from '../entities/elements.js';
+import type { ElementKind, ElementTarget, RenderOptions } from '../entities/elements.js';
 import type { LayoutNode } from '../entities/layout.js';
 import { MarkdownError } from '../entities/MarkdownError.js';
 import type { Block, Inline, MarkdownDocument, Pos, PropValue, ScriptImport } from '../entities/tree.js';
@@ -77,9 +77,22 @@ function element(
 	props: Attributes,
 	inner: string | null
 ): string {
-	const target = c.options.elements[kind];
-	if ('component' in target) return tag(use(c, PREFIX + kind, target.from, target.export, kind), props, inner);
+	// A hand-built options object may lack a target or hold a non-string `from`; types alone do not stop that.
+	const target = c.options.elements?.[kind] as ElementTarget | null | undefined;
+	if (typeof target !== 'object' || target === null) {
+		failOptions(`Expected elements.${kind} to be a { tag } or { component, from } target, but found ${String(target)}.`);
+	}
+	if ('component' in target) {
+		if (typeof target.from !== 'string') failOptions(`Expected elements.${kind}.from to be a string, but found ${typeof target.from}.`);
+		return tag(use(c, PREFIX + kind, target.from, target.export, kind), props, inner);
+	}
 	return tag(fixed ?? allowed(kind, target.tag), attributes, inner);
+}
+
+/** Checks a URL from a node or prop at `at`, which a hand-built tree may hold as something other than a string. */
+function url(c: Context, value: unknown, schemes: readonly string[], at: Pos): void {
+	if (typeof value !== 'string') fail(c, at, `Expected a string URL, but found ${typeof value}.`);
+	checkUrl(value, schemes, c.file, at.line, at.column);
 }
 
 function text(c: Context, value: string): string {
@@ -100,12 +113,12 @@ function inline(c: Context, node: Inline): string {
 		case 'em':
 			return element(c, node.kind, null, [], [], inlines(c, node.children));
 		case 'link': {
-			checkUrl(node.href, c.options.allowedSchemes.link, c.file, node.line, node.column);
+			url(c, node.href, c.options.allowedSchemes.link, node);
 			const href: Attributes = [['href', json(c, node.href)]];
 			return element(c, 'link', null, href, href, inlines(c, node.children));
 		}
 		case 'image': {
-			checkUrl(node.src, c.options.allowedSchemes.image, c.file, node.line, node.column);
+			url(c, node.src, c.options.allowedSchemes.image, node);
 			const image: Attributes = [
 				['src', json(c, node.src)],
 				['alt', json(c, node.alt)]
@@ -143,7 +156,7 @@ function propValue(c: Context, at: Pos, name: string, value: PropValue): string 
 		if (value.kind === 'identifier') {
 			fail(c, value, `Expected a string for "${name}": a URL prop can not be checked when it is an identifier.`);
 		}
-		if (value.kind === 'string') checkUrl(value.value, c.options.allowedSchemes[schemes], c.file, value.line, value.column);
+		if (value.kind === 'string') url(c, value.value, c.options.allowedSchemes[schemes], value);
 	}
 	if (value.kind !== 'identifier') return json(c, value.value);
 	if (!c.imports.some((binding) => binding.local === value.name)) {
@@ -201,6 +214,24 @@ function layoutNode(c: Context, node: LayoutNode): string {
 	return block(c, node);
 }
 
+/**
+ * Where `local` is first used: a component of that name, or an identifier prop naming it, at any depth. A script
+ * import carries no position, so this is the closest place to report a reserved import name; `null` when unused.
+ */
+function firstUse(nodes: readonly LayoutNode[], local: string): Pos | null {
+	for (const node of nodes) {
+		let found: Pos | null = null;
+		if (node.kind === 'group' || node.kind === 'quote') {
+			found = firstUse(node.children, local);
+		} else if (node.kind === 'component') {
+			const prop = [...node.props.values()].find((value) => value.kind === 'identifier' && value.name === local);
+			found = node.name === local ? node : (prop ?? null);
+		}
+		if (found !== null) return found;
+	}
+	return null;
+}
+
 function layoutNodes(c: Context, nodes: readonly LayoutNode[]): string {
 	return nodes.map((node) => layoutNode(c, node)).join('\n');
 }
@@ -216,10 +247,11 @@ export function renderSvelte(doc: MarkdownDocument, nodes: LayoutNode[], options
 	const imports = doc.script?.imports ?? [];
 	const reserved = imports.find((binding) => binding.local.startsWith(PREFIX));
 	if (reserved !== undefined) {
+		const at = firstUse(nodes, reserved.local) ?? { line: 1, column: 1 };
 		throw new MarkdownError(
 			file,
-			1,
-			1,
+			at.line,
+			at.column,
 			`Expected no import named "${reserved.local}": the ${PREFIX} prefix is reserved for generated code.`
 		);
 	}
