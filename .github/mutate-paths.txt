@@ -1,0 +1,7 @@
+src/*.ts
+test/helpers/*.ts
+test/fuzz/*.ts
+:!src/entities/*.ts
+src/entities/MarkdownError.ts
+:!*.d.ts
+:!*.test.ts
