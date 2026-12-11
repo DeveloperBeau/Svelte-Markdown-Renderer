@@ -80,6 +80,12 @@ describe('wrapSections', () => {
 		]);
 	});
 
+	it('opens and closes groups only at headings and components, not at other nodes with level or name fields', () => {
+		const rule = wrapSections({ level: 2, breakOn: ['Takeaway'] });
+		const posing = [{ ...para(), level: 2 }, { ...para(), name: 'Takeaway' }] as LayoutNode[];
+		expect(shape(rule([heading(2), ...posing]))).toEqual([{ section: ['h2', 'paragraph', 'paragraph'] }]);
+	});
+
 	it('does not change its input', () => {
 		const nodes = [heading(2), para()];
 		const before = structuredClone(nodes);
