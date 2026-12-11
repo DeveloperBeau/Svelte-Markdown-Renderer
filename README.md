@@ -440,8 +440,8 @@ it to in `elements`.
 | `link` | `a` | `href` |
 | `image` | `img` | `src`, `alt` |
 
-A component target is `{ component, from, export? }`. `from` is emitted as written, and the default export is
-used unless `export` names another. Use an alias or package path for `from`: a relative path would resolve
+A component target is `{ from, export? }`. `from` is emitted as written, and the default export is used
+unless `export` names another. Use an alias or package path for `from`: a relative path would resolve
 against each post. A component gets the props above and its content as `children`. `rule` and `image` have no
 content. A `codeBlock` component gets the code as its children, as text, and `lang` is `null` when the fence has
 no language word.
@@ -468,8 +468,8 @@ export default defineConfig({
 		svelteMarkdown({
 			include: 'src/posts/**/*.md',
 			elements: {
-				heading: { component: 'Heading', from: '$lib/Heading.svelte' },
-				codeBlock: { component: 'Code', from: '$lib/ui', export: 'CodeBlock' }
+				heading: { from: '$lib/Heading.svelte' },
+				codeBlock: { from: '$lib/ui', export: 'CodeBlock' }
 			},
 			components: { Note: { from: '$lib/Note.svelte' } }
 		}),

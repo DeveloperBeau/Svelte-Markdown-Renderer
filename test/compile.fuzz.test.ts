@@ -26,7 +26,7 @@ function target(next: Random, kind: ElementKind): ElementTarget {
 		return { tag: tags === null ? pick(next, ['x', 'h9', '']) : pick(next, [...tags]) };
 	}
 	const name = pick(next, EXPORTS);
-	return { component: 'C', from: pick(next, FROMS), ...(name === undefined ? {} : { export: name }) };
+	return { from: pick(next, FROMS), ...(name === undefined ? {} : { export: name }) };
 }
 
 /** Random valid options that every generated document compiles with. */
@@ -66,10 +66,10 @@ const INVALID: readonly [string, unknown][] = [
 	['elements', { table: { tag: 'table' } }],
 	['elements', { paragraph: { tag: 'script' } }],
 	['elements', { image: { tag: 'img src=x onerror=alert(1)' } }],
-	['elements', { lead: { component: 'L', from: 'https://evil.dev/x.js' } }],
-	['elements', { lead: { component: 'L', from: 'fs' } }],
-	['elements', { lead: { component: 'L', from: './L.svelte', export: 'x as y' } }],
-	['elements', { lead: { tag: 'p', component: 'L', from: './L.svelte' } }],
+	['elements', { lead: { from: 'https://evil.dev/x.js' } }],
+	['elements', { lead: { from: 'fs' } }],
+	['elements', { lead: { from: './L.svelte', export: 'x as y' } }],
+	['elements', { lead: { tag: 'p', from: './L.svelte' } }],
 	['components', { note: { from: './n.js' } }],
 	['components', { Note: { from: '//cdn/x.js' } }],
 	['components', { Note: { from: './n.js', export: 'default' } }],
@@ -83,7 +83,8 @@ const INVALID: readonly [string, unknown][] = [
 	['allowedSchemes', { image: ['Data'] }],
 	['allowedSchemes', { link: ['https', 'javascript'] }],
 	['allowedSchemes', { image: ['data'] }],
-	['elements', { lead: { component: 'lead', from: './L.svelte' } }],
+	['elements', { lead: { component: 'L', from: './L.svelte' } }],
+	['elements', { lead: { tag: 'p', export: 'L' } }],
 	['urlProps', ['on:click']],
 	['unknown', true]
 ];

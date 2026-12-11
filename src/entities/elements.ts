@@ -22,10 +22,9 @@ export type ElementKind =
 
 /**
  * What an element kind renders as: an HTML tag, or a component imported from `from` (its default export unless
- * `export` names another). `component` is the component's name, for reading the options; the import uses a
- * generated local name.
+ * `export` names another). The import uses a generated local name.
  */
-export type ElementTarget = { tag: string } | { component: string; from: string; export?: string };
+export type ElementTarget = { tag: string } | { from: string; export?: string };
 
 /** Tag names usable in a post without an import, each mapped to the module (and export) that provides it. */
 export type ComponentMap = ReadonlyMap<string, { from: string; export?: string }>;

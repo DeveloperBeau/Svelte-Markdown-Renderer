@@ -79,7 +79,7 @@ describe('compileMarkdown: success', () => {
 	});
 
 	it('merges the given elements over the defaults', () => {
-		const svelte = compileMarkdown('a *b*', FILE, { ...OPTIONS, elements: { paragraph: { component: 'P', from: '$lib/P.svelte' } } });
+		const svelte = compileMarkdown('a *b*', FILE, { ...OPTIONS, elements: { paragraph: { from: '$lib/P.svelte' } } });
 		expect(svelte).toContain('\timport Smr__paragraph from "$lib/P.svelte";\n');
 		expect(markup(svelte)).toBe('<div><Smr__paragraph>{"a "}<em>{"b"}</em></Smr__paragraph></div>\n');
 	});
@@ -128,7 +128,7 @@ describe('compileMarkdown: failure', () => {
 			{},
 			{ include: 'a', elements: { table: { tag: 'table' } } },
 			{ include: 'a', headingLevels: { min: 3, max: 2 } },
-			{ include: 'a', elements: { lead: { component: 'L', from: 'https://x/l.js' } } },
+			{ include: 'a', elements: { lead: { from: 'https://x/l.js' } } },
 			{ include: 'a', components: { note: { from: './n.js' } } },
 			{ include: 'a', components: { Note: { from: './n.js', export: 'a;b' } } }
 		];

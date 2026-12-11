@@ -57,9 +57,9 @@ describe('validateOptions: success', () => {
 				heading: { tag: 'anything' },
 				list: { tag: 'ol' },
 				group: { tag: 'x' },
-				lead: { component: 'Lead', from: '$lib/Lead.svelte' },
-				link: { component: 'Link', from: '@scope/ui', export: 'Link' },
-				image: { component: 'Image', from: './Image.svelte', export: '$img' }
+				lead: { from: '$lib/Lead.svelte' },
+				link: { from: '@scope/ui', export: 'Link' },
+				image: { from: './Image.svelte', export: '$img' }
 			},
 			components: { Note: { from: '../Note.svelte' }, Callout_2: { from: 'ui-kit/x', export: '_Callout' } },
 			layout: [() => []],
@@ -141,10 +141,22 @@ describe('validateOptions: elements', () => {
 		[null, 'null'],
 		['p', '"p"'],
 		[{}, 'an object'],
-		[{ tag: 'p', component: 'P', from: './P.svelte' }, 'an object']
+		[{ tag: 'p', from: './P.svelte' }, 'an object'],
+		[{ component: 'P' }, 'an object']
 	])('rejects the target %j', (target, found) => {
 		expect(message(base({ elements: { paragraph: target } }))).toBe(
-			`Expected elements.paragraph to be { tag } or { component, from }, but found ${found}.`
+			`Expected elements.paragraph to be { tag } or { from, export? }, but found ${found}.`
+		);
+	});
+
+	it.each([
+		[{ component: 'P', from: './P.svelte' }, 'from, export', 'component'],
+		[{ from: './P.svelte', export: 'P', tags: 'p' }, 'from, export', 'tags'],
+		[{ tag: 'p', component: 'P' }, 'tag', 'component'],
+		[{ tag: 'p', export: 'P' }, 'tag', 'export']
+	])('rejects the target %j for its unknown key', (target, keys, extra) => {
+		expect(message(base({ elements: { paragraph: target } }))).toBe(
+			`Expected elements.paragraph to have only the keys ${keys}, but found ${JSON.stringify(extra)}.`
 		);
 	});
 
@@ -165,24 +177,6 @@ describe('validateOptions: elements', () => {
 		expect(message(base({ elements: { paragraph: { tag: null } } }))).toBe('Expected elements.paragraph.tag to be a string, but found null.');
 	});
 
-	it('rejects an element component name given as a list holding a valid name', () => {
-		expect(message(base({ elements: { lead: { component: ['Lead'], from: './L.svelte' } } }))).toBe(
-			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found an array.`
-		);
-	});
-
-	it.each(['lead', 'P x', 'Smr-x', ''])('rejects the element component name %j', (component) => {
-		expect(message(base({ elements: { lead: { component, from: './L.svelte' } } }))).toBe(
-			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found ${JSON.stringify(component)}.`
-		);
-	});
-
-	it('rejects a component target with a non-string name', () => {
-		expect(message(base({ elements: { lead: { component: 1, from: './L.svelte' } } }))).toBe(
-			`Expected elements.lead.component to be a name matching ${COMPONENT}, but found 1.`
-		);
-	});
-
 	it.each([
 		'https://x.dev/a.js',
 		'//evil/x.js',
@@ -195,22 +189,22 @@ describe('validateOptions: elements', () => {
 		'@scope',
 		''
 	])('rejects the element from %j, as post imports do', (from) => {
-		expect(message(base({ elements: { lead: { component: 'Lead', from } } }))).toBe(
+		expect(message(base({ elements: { lead: { from } } }))).toBe(
 			`Expected elements.lead.from to be a relative, alias or package import, but found ${JSON.stringify(from)}.`
 		);
 	});
 
 	it('rejects a from that is not a string', () => {
-		expect(message(base({ elements: { lead: { component: 'Lead', from: 1 } } }))).toBe(
+		expect(message(base({ elements: { lead: { from: 1 } } }))).toBe(
 			'Expected elements.lead.from to be a relative, alias or package import, but found 1.'
 		);
-		expect(message(base({ elements: { lead: { component: 'Lead' } } }))).toBe(
+		expect(message(base({ elements: { lead: { from: undefined } } }))).toBe(
 			'Expected elements.lead.from to be a relative, alias or package import, but found undefined.'
 		);
 	});
 
 	it.each(['1a', 'a-b', 'a b', 'x;alert(1)', '', 'default', 'class', 'await', 'let'])('rejects the element export %j', (name) => {
-		expect(message(base({ elements: { lead: { component: 'Lead', from: './L.svelte', export: name } } }))).toBe(
+		expect(message(base({ elements: { lead: { from: './L.svelte', export: name } } }))).toBe(
 			`Expected elements.lead.export to be an identifier matching ${PROP} that is not a reserved word, but found ${JSON.stringify(name)}.`
 		);
 	});
@@ -222,7 +216,7 @@ describe('validateOptions: elements', () => {
 	});
 
 	it('rejects an export that is not a string', () => {
-		expect(message(base({ elements: { lead: { component: 'Lead', from: './L.svelte', export: 3 } } }))).toBe(
+		expect(message(base({ elements: { lead: { from: './L.svelte', export: 3 } } }))).toBe(
 			`Expected elements.lead.export to be an identifier matching ${PROP} that is not a reserved word, but found 3.`
 		);
 	});

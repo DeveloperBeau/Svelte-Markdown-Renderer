@@ -35,7 +35,7 @@ describe('types exported from index and compiler', () => {
 		expectTypeOf<Compiler.FrontmatterValidator<number>>().toEqualTypeOf<(fields: Fields, file: string) => number>();
 		expectTypeOf<Index.ElementKind>().toEqualTypeOf<Kind>();
 		expectTypeOf<Compiler.ElementKind>().toEqualTypeOf<Kind>();
-		expectTypeOf<Index.ElementTarget>().toEqualTypeOf<{ tag: string } | { component: string; from: string; export?: string }>();
+		expectTypeOf<Index.ElementTarget>().toEqualTypeOf<{ tag: string } | { from: string; export?: string }>();
 		expectTypeOf<Compiler.ElementTarget>().toEqualTypeOf<Index.ElementTarget>();
 		expectTypeOf<Index.MarkdownModule<{ title: string }>>().toEqualTypeOf<{ default: Component; metadata: { title: string } }>();
 		expectTypeOf<Compiler.MarkdownModule<{ title: string }>>().toEqualTypeOf<Index.MarkdownModule<{ title: string }>>();

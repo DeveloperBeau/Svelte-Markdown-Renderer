@@ -97,7 +97,7 @@ function elementMap(next: Random, from: Record<Fixture, string>): { elements: Re
 		const choice = int(next, role === undefined ? 2 : 3) + (ALWAYS.includes(kind) ? 1 : 0);
 		if (choice === 1 || (choice === 2 && role === undefined)) {
 			const name = KIND_FIXTURES[kind];
-			elements[kind] = { component: name, from: from[name] };
+			elements[kind] = { from: from[name] };
 		} else if (choice >= 2) {
 			const tag = alt[role as keyof typeof alt];
 			expect(allowedTags(kind)?.has(tag)).toBe(true);

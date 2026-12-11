@@ -75,9 +75,9 @@ function element(
 	// A hand-built options object may lack a target or hold a non-string `from`; types alone do not stop that.
 	const target = c.options.elements?.[kind] as ElementTarget | null | undefined;
 	if (typeof target !== 'object' || target === null) {
-		failOptions(`Expected elements.${kind} to be a { tag } or { component, from } target, but found ${String(target)}.`);
+		failOptions(`Expected elements.${kind} to be a { tag } or { from } target, but found ${String(target)}.`);
 	}
-	if ('component' in target) {
+	if ('from' in target) {
 		if (typeof target.from !== 'string') failOptions(`Expected elements.${kind}.from to be a string, but found ${typeof target.from}.`);
 		return tag(use(c, PREFIX + kind, target.from, target.export, kind), props, inner);
 	}
@@ -189,7 +189,7 @@ function block(c: Context, node: Block): string {
 			return element(c, 'quote', null, [], [], layoutNodes(c, node.children));
 		case 'codeBlock': {
 			const code = text(c, node.value);
-			const inner = 'component' in c.options.elements.codeBlock ? code : `<code>${code}</code>`;
+			const inner = 'from' in c.options.elements.codeBlock ? code : `<code>${code}</code>`;
 			return element(c, 'codeBlock', null, [], [['lang', json(c, node.lang)]], inner);
 		}
 		case 'rule':
