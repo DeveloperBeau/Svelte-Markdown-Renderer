@@ -51,6 +51,13 @@ describe('types exported from index and compiler', () => {
 		expectTypeOf<Index.MarkdownDocument['blocks']>().toEqualTypeOf<Index.Block[]>();
 		expectTypeOf<Compiler.MarkdownDocument>().toEqualTypeOf<Index.MarkdownDocument>();
 		expectTypeOf<Compiler.MarkdownOptions<{ n: number }>>().toEqualTypeOf<Index.MarkdownOptions<{ n: number }>>();
+		expectTypeOf<Index.ScriptImport>().toEqualTypeOf<{ local: string; imported: string | 'default'; from: string }>();
+		expectTypeOf<Compiler.ScriptImport>().toEqualTypeOf<Index.ScriptImport>();
+		expectTypeOf<Index.LayoutLimits>().toEqualTypeOf<{
+			headingLevels: { min: number; max: number };
+			imports: readonly Index.ScriptImport[];
+		}>();
+		expectTypeOf<Compiler.LayoutLimits>().toEqualTypeOf<Index.LayoutLimits>();
 	});
 
 	it('types the options by the validator result', () => {

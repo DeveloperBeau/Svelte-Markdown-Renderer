@@ -558,7 +558,8 @@ The package has three entry points.
 - `isSafeUrl(url, allowed)`: the URL check.
 - `DEFAULT_ELEMENTS` and `MarkdownError`.
 - Types: `MarkdownOptions`, `MarkdownModule`, `FrontmatterFields`, `FrontmatterValidator`, `ElementKind`,
-  `ElementTarget`, `LayoutNode`, `LayoutRule`, `MarkdownDocument`, `Block` and `Inline`.
+  `ElementTarget`, `LayoutNode`, `LayoutRule`, `LayoutLimits`, `MarkdownDocument`, `Block`, `Inline` and
+  `ScriptImport`.
 
 `svelte-markdown-renderer/compiler` has the same exports without `svelteMarkdown`, so it does not load Vite.
 
