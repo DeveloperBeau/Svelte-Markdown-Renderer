@@ -21,9 +21,6 @@ export type Files = Record<string, string>;
 const COMPOSITION = ['src/index.ts', 'src/compiler.ts', 'src/frontmatter.ts'];
 const VITE_FILE = 'src/infrastructure/vitePlugin.ts';
 const SCRIPT_FILE = 'src/domain/script.ts';
-// One pass over the source: a comment, or a quoted string or template literal (with escapes).
-// Strings are matched in the same pass so a comment marker inside a string is not a comment.
-const TOKEN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1/g;
 // A statement is a keyword, a head up to the first masked specifier, and the specifier's index.
 const STATEMENT = /\b(?:import|export)\b([^'";]*?)'(\d+)'/g;
 // The head of a side-effect import is blank.
@@ -46,18 +43,82 @@ interface Import {
 }
 
 interface Masked {
-	/** Source with comments removed and every string replaced by `'<index>'`. */
+	/** Source with comments removed, each string replaced by `'<index>'` and each regex literal by `0`. */
 	code: string;
 	strings: string[];
 }
 
+// The next token at the scan position (sticky): a comment, a string, a template start, or something
+// shaped like a regex literal. Anything else, or a quote that never closes, is read one character at a time.
+const TOKEN =
+	/(?<comment>\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*)|(?<string>'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*")|(?<tick>`)|(?<regex>\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*)|[\s\S]/y;
+// Template text up to the next substitution or the closing backtick.
+const TEMPLATE_TEXT = /(?:\\[\s\S]|[^`\\$]|\$(?!\{))*/y;
+// A slash-shaped token is a regex literal, not a division, after one of these or at the start of a line.
+const REGEX_AFTER = /[\n(,=:[!&|?{};]$/;
+const REGEX_KEYWORD = /(?:^|[^\w$.])(?:return|typeof)$/;
+
+function startsRegex(out: string): boolean {
+	const before = out.replace(/[ \t]+$/, '');
+	return before === '' || REGEX_AFTER.test(before) || REGEX_KEYWORD.test(before);
+}
+
+/**
+ * Removes comments and hides string text and regex literals, so only code is left to scan.
+ * A template literal keeps the code of its `${...}` substitutions (they are scanned in turn, nested
+ * templates included) and loses its text.
+ */
 function mask(source: string): Masked {
 	// Stryker disable next-line ArrayDeclaration: indices are relative to this array, so a seeded entry only shifts them.
 	const strings: string[] = [];
-	const code = source.replace(TOKEN, (token) =>
-		token.startsWith('/') ? '' : `'${strings.push(token.slice(1, -1)) - 1}'`
-	);
-	return { code, strings };
+	let pos = 0;
+	const template = (): string => {
+		// Stryker disable next-line StringLiteral: text seeded before the first substitution joins the ` 0` placeholder and is never read.
+		let out = '';
+		for (;;) {
+			TEMPLATE_TEXT.lastIndex = pos;
+			pos += (TEMPLATE_TEXT.exec(source) as RegExpExecArray)[0].length;
+			if (!source.startsWith('${', pos)) {
+				pos++; // the closing backtick, or the end of the source
+				return out;
+			}
+			pos += 2;
+			out += `;${scan(true)};`;
+		}
+	};
+	const scan = (inSubstitution: boolean): string => {
+		// Stryker disable next-line StringLiteral: a seeded prefix ending in "!" still permits a regex, as the start of input does.
+		let out = '';
+		let depth = 0;
+		while (pos < source.length) {
+			TOKEN.lastIndex = pos;
+			const { comment, string, tick, regex } = (TOKEN.exec(source) as RegExpExecArray).groups as Record<
+				string,
+				string | undefined
+			>;
+			if (comment !== undefined) {
+				pos += comment.length;
+			} else if (string !== undefined) {
+				out += `'${strings.push(string.slice(1, -1)) - 1}'`;
+				pos += string.length;
+			} else if (tick !== undefined) {
+				pos++;
+				out += ` 0${template()}`;
+			} else if (regex !== undefined && startsRegex(out)) {
+				out += '0';
+				pos += regex.length;
+			} else {
+				const ch = source[pos] as string;
+				pos++;
+				if (ch === '}' && inSubstitution && depth === 0) return out;
+				if (ch === '{') depth++;
+				if (ch === '}') depth--;
+				out += ch;
+			}
+		}
+		return out;
+	};
+	return { code: scan(false), strings };
 }
 
 function importsOf(source: string): Import[] {

@@ -358,6 +358,123 @@ describe('ring check: strings and comments', () => {
 		expect(checkRings({ 'src/entities/a.ts': source })[0]?.detail).toBe('entities imports domain (src/domain/c.ts)');
 	});
 
+	it('scans the code inside a template substitution', () => {
+		expect(rules({ 'src/domain/a.ts': 'const t = `${ import(\'vite\') }`;' })).toEqual(['dynamic-import']);
+	});
+
+	it('scans nested templates inside a substitution', () => {
+		const source = 'const t = `a${ `b${ import(\'vite\') }c` }d`;';
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['dynamic-import']);
+	});
+
+	it('does not scan template text, or an escaped substitution', () => {
+		expect(rules({ 'src/domain/a.ts': 'const t = `import(\'vite\') \\${ import(\'vite\') }`;' })).toEqual([]);
+		expect(rules({ 'src/domain/a.ts': 'const t = `a\\`${ 1 } import(\'vite\')`;' })).toEqual([]);
+	});
+
+	it('keeps scanning after a template whose substitution holds braces and template text holds quotes', () => {
+		const source = "const t = `// ' \" } ${ ({ a: 1 }).a } /*`;\nimport { c } from 'vite';\n/* end */";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('keeps scanning after a template with no substitution and after an unterminated one', () => {
+		expect(rules({ 'src/domain/a.ts': "const t = `x`; import { c } from 'vite';" })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': 'const t = `x${ 1 ' })).toEqual([]);
+	});
+
+	it('does not hide a following import behind a regex literal', () => {
+		const imp = "\nimport { c } from 'vite';\n/* end */";
+		for (const lead of [
+			'const r = /[\'"]/;',
+			'const r = /\\/\\*/;',
+			'const r = /[/\'"]/;',
+			'const r = /[\\]/\'"]/;',
+			"const r = /\\/'/gi;",
+			"f(/'/);",
+			"f(a, /'/);",
+			"const o = { a: /'/ };",
+			"const l = [/'/];",
+			"const n = !/'/.test(x);",
+			"const m = a && /'/.test(x);",
+			"const m = a || /'/.test(x);",
+			"const m = a ? /'/ : b;",
+			"if (a) { /'/.test(x); }",
+			"x = 1;\n/'/.test(x);",
+			"function f() { return /'/; }",
+			"const k = typeof /'/;",
+			"/'/.test(x);",
+			"return /'/;",
+			"const r =  \t/'/;",
+			"const returned = 1;\nconst r = /'/;"
+		]) {
+			expect(rules({ 'src/domain/a.ts': lead + imp }), lead).toEqual(['runtime-import']);
+		}
+	});
+
+	it('does not read a division as a regex literal', () => {
+		const imp = "import { c } from 'vite';";
+		for (const lead of [
+			'const x = a / b; ',
+			'const x = (a) / b; ',
+			'const x = a[0] / b; ',
+			'const x = 4 / b; ',
+			'const x = obj.return / b; ',
+			'const x = xreturn / b; ',
+			'const x = mytypeof / b; ',
+			'const x = $return / b; ',
+			"const x = 'a' / b; ",
+			'const x = a /* c */ / b; ',
+			'const returned = 1; const x = a / b; ',
+			'const typeofs = 1; const x = a / b; '
+		]) {
+			expect(rules({ 'src/domain/a.ts': `${lead}${imp} const y = d / e;` }), lead).toEqual(['runtime-import']);
+		}
+	});
+
+	it('treats a slash with no closing slash on its line as not a regex', () => {
+		const source = "const r = /oops\nimport { c } from 'vite'; const d = 2 / 3;";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('skips regex flags and stops at the first slash outside a class', () => {
+		const source = "const r = /a/gimsuy; import { c } from 'vite'; const d = e / f;";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('does not let a regex literal end an expression early', () => {
+		const source = "const r = /x/ / 2; import { c } from 'vite'; const d = e / f;";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('tracks braces inside a template substitution', () => {
+		expect(rules({ 'src/domain/a.ts': 'const t = `${ ({ a: 1 }) && import(\'vite\') }`;' })).toEqual(['dynamic-import']);
+	});
+
+	it('does not end the scan at a stray closing brace', () => {
+		expect(rules({ 'src/domain/a.ts': "}\nimport { c } from 'vite';" })).toEqual(['runtime-import']);
+	});
+
+	it('treats an unclosed block comment as running to the end', () => {
+		expect(rules({ 'src/domain/a.ts': "export const a = 1; /* import { c } from 'vite';" })).toEqual([]);
+	});
+
+	it('keeps escapes inside double-quoted strings', () => {
+		const sequence = 'const a = "/* a\\nb"; import { c } from \'vite\'; /* end */';
+		const continuation = 'const a = "/* a\\\nb"; import { c } from \'vite\'; /* end */';
+		expect(rules({ 'src/domain/a.ts': sequence })).toEqual(['runtime-import']);
+		expect(rules({ 'src/domain/a.ts': continuation })).toEqual(['runtime-import']);
+	});
+
+	it('keeps an escaped newline inside template text', () => {
+		const source = "const t = `a\\\n' `;\nimport { c } from 'vite';";
+		expect(rules({ 'src/domain/a.ts': source })).toEqual(['runtime-import']);
+	});
+
+	it('finds the specifier when ten or more strings come before it', () => {
+		const source = "const a = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];\nimport { c } from '../domain/c.js';";
+		expect(checkRings({ 'src/entities/a.ts': source })[0]?.detail).toBe('entities imports domain (src/domain/c.ts)');
+	});
+
 	it('allows a type-only vite import inside the compiler and frontmatter chains', () => {
 		const v = checkRings({
 			'src/compiler.ts': "import type { Plugin } from 'vite';\nexport { a } from './domain/a.js';",
@@ -395,7 +512,12 @@ const NOISE = [
 	'/* import("vite"); */',
 	"const s = \"import { a } from '../infrastructure/zzz.js'\";",
 	"const d = 'import(\"vite\")';",
-	"const t = `export * from 'vite'`;"
+	"const t = `export * from 'vite'`;",
+	'const t2 = `a ${ `b ${ 1 }` } \'c\'`;',
+	"const r1 = /['\"]/;",
+	'const r2 = /\\/\\*/;',
+	"const r3 = [/'/g, /[/]/];",
+	'const dv = a / b / c;'
 ];
 
 function makeGraph(next: Random) {
