@@ -468,7 +468,9 @@ describe('sameFile', () => {
 		['D:/proj/src/a.md', 'C:/proj/src/a.md'],
 		['/proj/real/a.md', '/proj/link/a.md'],
 		['/Proj/src/a.md', '/proj/src/a.md'],
-		['C:/proj/src/a.md', 'C:/proj/src/a.MD']
+		['C:/proj/src/a.md', 'C:/proj/src/a.MD'],
+		// Only a leading drive letter is upper-cased, never a letter and colon later in the path.
+		['/proj/a:b.md', '/proj/A:b.md']
 	])('refuses real path %j for id %j', (real_, file) => {
 		expect(sameFile(real_, file)).toBe(false);
 	});
