@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+No changes to the package code.
+
+- Releases are now published from CI with npm trusted publishing (OIDC) and provenance. CI stages each
+  version, and it goes live once a maintainer approves it on npmjs.com.
+- Mutation-test reports are now deleted when their pull request closes, including after a merge.
+
 ## 0.1.0
 
 First release.
