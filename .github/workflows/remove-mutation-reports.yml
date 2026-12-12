@@ -10,6 +10,8 @@ on:
 
 permissions:
   actions: write
+  contents: read
+  pull-requests: read
 
 jobs:
   remove:
@@ -25,7 +27,8 @@ jobs:
         run: |
           set -euo pipefail
           # Match runs by commit, not by the run's pull_requests field: GitHub
-          # empties that field once the pull request is merged.
+          # empties that field once the pull request is merged. Commits dropped by a
+          # force-push are not listed; the one-day retention covers their reports.
           shas=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/commits?per_page=100" --jq '.[].sha')
           for sha in $shas; do
             runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
