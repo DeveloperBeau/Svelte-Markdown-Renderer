@@ -34,9 +34,13 @@ describe('mutation report cleanup', () => {
 			expect(wf).toMatch(/-X DELETE/);
 		});
 
-		it('has actions: write as its only permission', () => {
+		it('can write actions and only read contents and pull requests', () => {
 			const block = wf.match(/^permissions:\n((?:[ \t]+\S.*\n)+)/m)?.[1] ?? '';
-			expect(block.trim().split('\n').map((l) => l.trim())).toEqual(['actions: write']);
+			expect(block.trim().split('\n').map((l) => l.trim())).toEqual([
+				'actions: write',
+				'contents: read',
+				'pull-requests: read',
+			]);
 		});
 
 		it('never runs on pull_request_target', () => {
@@ -49,29 +53,32 @@ describe('mutation report cleanup', () => {
 			);
 		});
 
-		it('only deletes artifacts of runs that belong to this pull request', () => {
+		it('lists the commits of this pull request, across every page', () => {
 			expect(wf).toMatch(/PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}/);
-			expect(wf).toContain('.number == (env.PR_NUMBER | tonumber)');
-			expect(wf).toContain('actions/runs/$run/artifacts');
+			const call = wf.slice(wf.indexOf('shas=$('), wf.indexOf('for sha in'));
+			expect(call).toContain('--paginate');
+			expect(call).toContain('"repos/$GH_REPO/pulls/$PR_NUMBER/commits?per_page=100"');
+			expect(call).toContain("--jq '.[].sha'");
 		});
 
-		it('finds the runs of this pull request by event and head branch, across every page', () => {
+		it('finds runs by pull_request event and commit sha, not by the cleared pull_requests field', () => {
 			const call = wf.slice(wf.indexOf('runs=$('), wf.indexOf('for run in'));
 			expect(call).toContain('--paginate');
 			expect(call).toContain('"repos/$GH_REPO/actions/runs"');
 			expect(call).toContain('-f event=pull_request');
-			expect(call).toContain('-f branch="$HEAD_BRANCH"');
+			expect(call).toContain('-f head_sha="$sha"');
+			expect(wf).not.toContain('.pull_requests[]');
+			expect(wf).toContain('actions/runs/$run/artifacts');
 		});
 
 		it('fails the job when a call fails', () => {
 			expect(wf).toContain('set -euo pipefail');
 		});
 
-		it('reads the branch from an env var, with no expression in the script', () => {
-			expect(wf).toMatch(/HEAD_BRANCH: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/);
+		it('reads the pull request number from an env var, with no expression in the script', () => {
 			const run = wf.slice(wf.indexOf('run: |'));
 			expect(run).not.toContain('${{');
-			expect(run).toContain('"$HEAD_BRANCH"');
+			expect(run).toContain('$PR_NUMBER');
 		});
 
 		it('only uses actions pinned to a full commit sha', () => {
