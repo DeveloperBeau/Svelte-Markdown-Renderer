@@ -10,6 +10,8 @@ on:
 
 permissions:
   actions: write
+  contents: read
+  pull-requests: read
 
 jobs:
   remove:
@@ -21,21 +23,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # Only runs that belong to this pull request, not another one that
-          # happens to share the branch name.
-          runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
-            -f event=pull_request -f branch="$HEAD_BRANCH" -f per_page=100 \
-            --jq '.workflow_runs[] | select(any(.pull_requests[]; .number == (env.PR_NUMBER | tonumber))) | .id')
-          for run in $runs; do
-            ids=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs/$run/artifacts" \
-              -f name=mutation-report -f per_page=100 \
-              --jq '.artifacts[] | select(.expired == false) | .id')
-            for id in $ids; do
-              echo "Deleting artifact $id from run $run"
-              gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          # Match runs by commit, not by the run's pull_requests field: GitHub
+          # empties that field once the pull request is merged. Commits dropped by a
+          # force-push are not listed; the one-day retention covers their reports.
+          shas=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/commits?per_page=100" --jq '.[].sha')
+          for sha in $shas; do
+            runs=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
+              -f event=pull_request -f head_sha="$sha" -f per_page=100 \
+              --jq '.workflow_runs[].id')
+            for run in $runs; do
+              ids=$(gh api --paginate -X GET "repos/$GH_REPO/actions/runs/$run/artifacts" \
+                -f name=mutation-report -f per_page=100 \
+                --jq '.artifacts[] | select(.expired == false) | .id')
+              for id in $ids; do
+                echo "Deleting artifact $id from run $run"
+                gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+              done
             done
           done

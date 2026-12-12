@@ -584,8 +584,8 @@ The package has three entry points.
   mapped to a component gets a Svelte `css_unused_selector` warning. The post has no `<p>` of its own to style.
   Use `:global(...)` or a class in the component instead.
 - **Errors in a post's own Svelte code.** An error inside a post's `<script>`, or in a component's props, is
-  reported by Svelte or TypeScript against the generated Svelte source, not the `.md` file. Version 0.1.0 has
-  no line mapping back to the post.
+  reported by Svelte or TypeScript against the generated Svelte source, not the `.md` file. The package has
+  no line mapping back to the post yet.
 - **`exclude` is not a secret.** In dev, Vite serves raw files under the root, `.md` files included, whatever
   `exclude` says. Keep drafts you do not want seen out of the project.
 - **`server.fs.allow`.** Keep posts inside Vite's `server.fs.allow`. In dev and in Vitest, the plugin refuses
