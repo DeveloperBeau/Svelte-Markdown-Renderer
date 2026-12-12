@@ -49,7 +49,7 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      # Trusted publishing needs a recent npm; 11.15.0 is the tested floor.
+      # Trusted publishing needs npm 11.5.1 or later; we pin a higher floor.
       - name: Ensure npm 11.15.0 or later
         run: |
           if [ "$(printf '%s\n' 11.15.0 "$(npm --version)" | sort -V | head -n1)" != "11.15.0" ]; then
@@ -62,4 +62,4 @@ jobs:
           name: package
       # A v* tag, which only admins can create, is the release decision: the
       # trusted publisher publishes it straight to npm, with provenance.
-      - run: npm publish ./*.tgz --ignore-scripts
+      - run: npm publish ./*.tgz --ignore-scripts --provenance
