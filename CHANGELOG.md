@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A `v*` tag now publishes straight to npm, with provenance, instead of staging for approval.
+
 ## 0.1.1
 
 No changes to the package code.
